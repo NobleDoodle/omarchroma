@@ -210,6 +210,6 @@ chk "the daemon ignores the signal until the watcher, its main process, takes it
   "$(sed -n '/^  daemon)/,/^    ;;/p' bin/hyprchroma | grep -c "^    trap '' USR1$"),$(sed -n '/^  daemon)/,/^    ;;/p' bin/hyprchroma | grep -c '^    exec "$HYPRCHROMA_LIB/hyprchroma-state" \\$')" "1,1"
 chk "no listening socket, FIFO or bus name is added for it" \
   "$(code lib/hyprchroma-state | grep -cE '\.listen\(|mkfifo|RequestName|bus_name')" \
-  "$(git show 6451440:lib/hyprchroma-state | code /dev/stdin | grep -cE '\.listen\(|mkfifo|RequestName|bus_name')"
+  "$(git show v4.0.0:lib/hyprchroma-state | code /dev/stdin | grep -cE '\.listen\(|mkfifo|RequestName|bus_name')"
 
 chk "nothing in the real home was touched" "$(real_snapshot)" "$real_before"

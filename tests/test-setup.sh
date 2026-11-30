@@ -371,6 +371,15 @@ sed -i -e 's|\[\[ -x /usr/bin/folio \]\]|true|' -e 's|pacman -Qq nautilus &>/dev
   -e 's|  pacman -Qq "\$fm" &>/dev/null && return 0|  [[ $fm == folio ]] \&\& return 0|' \
   -e 's|^  pacman -Qq "\$fm" &>/dev/null$|  [[ $fm == folio ]]|' "$fm_probe"
 fm_home=$(mktemp -d)
+# And Folio is what folders open in, as on 4.6, whatever this machine's own
+# defaults say: the status setup asks for reads xdg-mime, which falls back to
+# the system mimeapps.list (Nautilus before 4.6), and passes over an entry
+# whose desktop file, or the program it runs, is not installed: a stand-in
+# that runs /usr/bin/true.
+mkdir -p "$fm_home/.config" "$fm_home/.local/share/applications"
+printf '[Desktop Entry]\nType=Application\nName=Folio\nExec=/usr/bin/true %%U\nMimeType=inode/directory;\n' \
+  > "$fm_home/.local/share/applications/folio.desktop"
+printf '[Default Applications]\ninode/directory=folio.desktop\n' > "$fm_home/.config/mimeapps.list"
 fm_run(){ ( unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_CACHE_HOME
             export HOME=$fm_home
             printf "$1" | timeout 30 ./$fm_probe 2>&1 ) | sed 's/\x1b\[[0-9;]*m//g'; }
