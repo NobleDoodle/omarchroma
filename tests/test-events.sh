@@ -98,13 +98,20 @@ event()
 chk("with Qt/KDE off, pins are left alone", (event(), calls[:1]), (True, ["refresh"]))
 (S / "settings.json").write_text(json.dumps({"frameworks": {}}))
 event()
-# Omarchy 4.6 themes Qt itself: with nothing recorded Qt/KDE is off there,
-# and only a recorded true turns it on.
+# Omarchy 4.6 themes Qt itself: Qt/KDE is locked off there, whatever is
+# recorded, and its pins are left alone.
 omarchy46[0] = True
-chk("on Omarchy 4.6, with nothing recorded, Qt/KDE is off and pins are left alone",
-    (st.framework_enabled({}, "qtKde"), event(), calls[:1]), (False, True, ["refresh"]))
-chk("...a recorded true turns it on, a recorded false or anything else does not",
-    [st.framework_enabled({"qtKde": v}, "qtKde") for v in (True, False, "true", 1)], [True, False, False, False])
+(S / "settings.json").write_text(json.dumps({"frameworks": {"qtKde": True}}))
+event()
+chk("on Omarchy 4.6, even recorded on, Qt/KDE is off and pins are left alone",
+    (st.framework_enabled({"qtKde": True}, "qtKde"), event(), calls[:1]), (False, True, ["refresh"]))
+chk("...as it is with nothing, or anything else, recorded",
+    [st.framework_enabled(v, "qtKde") for v in ({}, {"qtKde": False}, {"qtKde": "true"})], [False, False, False])
+(S / "status.json").write_text(json.dumps({"qtKde": "deferred"}))
+spawned.clear(); event()
+chk("...and a Qt/KDE deferred from before 4.6 starts no waiter", "watch-kde-exit" in spawned, False)
+(S / "status.json").unlink()
+(S / "settings.json").write_text(json.dumps({"frameworks": {}}))
 chk("...and the other frameworks keep their own defaults",
     (st.framework_enabled({}, "gtk"), st.framework_enabled({}, "darkReader"), st.framework_enabled({}, "flatpak")),
     (True, True, False))

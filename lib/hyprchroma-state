@@ -4734,9 +4734,11 @@ def omarchy_themes_qt():
 def framework_enabled(frameworks, key):
     """As the sync script reads it: only a recorded true turns an opt-in
     framework on, and only a recorded false turns any other off. Qt/KDE is
-    opt-in where Omarchy themes Qt itself."""
+    locked off where Omarchy themes Qt itself, whatever is recorded."""
     value = frameworks.get(key)
-    if key in OPT_IN_FRAMEWORKS or (key == "qtKde" and omarchy_themes_qt()):
+    if key == "qtKde" and omarchy_themes_qt():
+        return False
+    if key in OPT_IN_FRAMEWORKS:
         return value is True
     return value is not False
 

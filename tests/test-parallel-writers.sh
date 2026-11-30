@@ -27,6 +27,10 @@ printf '{"frameworks":{"gtk":true,"qtKde":true,"darkReader":true,"pear":true,"fl
 # with every writer stubbed.
 T=$ROOT/tree; mkdir -p "$T/bin" "$T/lib" "$T/share"
 cp "$REPO/bin/hyprchroma" "$T/bin/"; cp "$REPO"/lib/hyprchroma-palette "$T/lib/"
+# Qt/KDE runs in a lane of its own only on Omarchy before 4.6 (on 4.6 it is
+# locked off), so every copy here answers for that whatever this machine runs.
+pre46(){ sed -i "/^omarchy_themes_qt() {\$/,/^}\$/c\\omarchy_themes_qt() { false; }" "$T/bin/hyprchroma"; }
+pre46
 cp "$REPO/share/pear-theme.css.template" "$T/share/"
 LOG=$ROOT/marks
 mark='printf "%s %s %s\n" "$1" "$2" "$EPOCHREALTIME" >> '"$LOG"
@@ -129,7 +133,7 @@ chk "...and the status is not written" "$(stat -c %Y.%N "$HOME/.local/state/hypr
 chk "...nor the lanes' folder left behind" "$(ls "$XDG_RUNTIME_DIR" | grep -c hyprchroma-lanes)" "0"
 
 # --- a stuck lane is stopped --------------------------------------------------
-sed 's/^LANE_SECONDS=110$/LANE_SECONDS=2/' "$REPO/bin/hyprchroma" > "$T/bin/hyprchroma"
+sed 's/^LANE_SECONDS=110$/LANE_SECONDS=2/' "$REPO/bin/hyprchroma" > "$T/bin/hyprchroma"; pre46
 chk "(the copy took the shorter limit)" "$(grep -c '^LANE_SECONDS=2$' "$T/bin/hyprchroma")" "1"
 echo 30 > "$ROOT/delay-browsers"; sync_; rm -f "$ROOT/delay-browsers"
 chk "a lane still running at the limit fails the sync, named" \
@@ -137,7 +141,7 @@ chk "a lane still running at the limit fails the sync, named" \
 stuck=$(cat "$ROOT/pid-browsers")
 chk "...and what it was running is stopped" "$(kill -0 "$stuck" 2>/dev/null && echo running || echo stopped)" "stopped"
 chk "...and the lanes' folder is gone" "$(ls "$XDG_RUNTIME_DIR" | grep -c hyprchroma-lanes)" "0"
-cp "$REPO/bin/hyprchroma" "$T/bin/hyprchroma"
+cp "$REPO/bin/hyprchroma" "$T/bin/hyprchroma"; pre46
 
 # --- the shape -----------------------------------------------------------------
 code(){ sed -e 's/[[:space:]]*#.*//' "$@"; }

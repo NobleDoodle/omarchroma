@@ -733,9 +733,21 @@ read_framework_switches() {
 # or names omarchy-dev on the dev and edge channels. Looked for where
 # Omarchy's own commands are, and under OMARCHY_PATH, as the stale-app check
 # does: it only decides a default, never what runs.
+#
+# There, Qt/KDE here is locked off: whatever settings record, it never runs,
+# and it cannot be switched on. Icons still reaches Qt, through qtengine.
 omarchy_themes_qt() {
   [[ -e /usr/share/omarchy/bin/omarchy-theme-set-qt ]] ||
     [[ ${OMARCHY_PATH:-} == /* && -e $OMARCHY_PATH/bin/omarchy-theme-set-qt ]]
+}
+
+# Whether Qt/KDE's own files are still in place from before Omarchy 4.6
+# locked it off, and not yet put back: the color scheme and KDE icon theme
+# only it writes, with settings not already recording it off.
+qt_kde_left_applied() {
+  local data=${XDG_DATA_HOME:-$HOME/.local/share}
+  [[ $(jq -r '.frameworks.qtKde | if . == false then "off" else "on" end' "$SETTINGS_FILE" 2>/dev/null || echo on) == on ]] &&
+    [[ -e $data/color-schemes/Hyprchroma.colors || -e $data/icons/Omarchroma/index.theme ]]
 }
 
 target_enabled() {
@@ -747,8 +759,8 @@ target_enabled() {
   # into profiles. So is Icons: it points every Omarchy theme at another icon
   # theme. Only a recorded true turns any of these on.
   [[ $key == flatpak || $key == browsers || $key == thunderbird || $key == icons ]] && default=false
-  # Qt/KDE is off unless switched on where Omarchy themes Qt itself (4.6+).
-  [[ $key == qtKde ]] && omarchy_themes_qt && default=false
+  # Locked off where Omarchy themes Qt itself (4.6+): see omarchy_themes_qt.
+  [[ $key == qtKde ]] && omarchy_themes_qt && return 1
   if (( ${FRAMEWORKS_READ:-0} )); then
     [[ ${FRAMEWORK_SWITCH[$key]:-$default} == "true" ]]
     return
@@ -779,6 +791,9 @@ restart_mode() {
 if [[ -n $set_enabled ]]; then
   [[ $target != "all" ]] || fail "--set-enabled requires a specific --target"
   settings_key=$(target_key "$target") || fail "unknown target: $target"
+  if [[ $target == qt-kde && $set_enabled == true ]] && omarchy_themes_qt; then
+    fail "Qt and KDE stays off: Omarchy 4.6 themes Qt apps itself (Icons still reaches them)"
+  fi
   qt_default=true
   omarchy_themes_qt && qt_default=false
   /usr/bin/python3 -I - "$HYPRCHROMA_LIB/hyprchroma-state" "$SETTINGS_FILE" "$settings_key" "$set_enabled" "$qt_default" <<'PY'
@@ -868,6 +883,14 @@ if [[ -n ${XDG_RUNTIME_DIR:-} && -f $STATE_DIR/trace-timing && ! -L $STATE_DIR/t
       export HYPRCHROMA_TRACE_FD=$trace_fd
     fi
   fi
+fi
+
+# Omarchy upgraded to 4.6 under a Qt/KDE that was on: KDE's files are put
+# back once, by the same switch-off the panel used to offer, which records it
+# off so this does not come round again. Not from that switch-off itself.
+if [[ -z $set_enabled ]] && omarchy_themes_qt && qt_kde_left_applied; then
+  "$HYPRCHROMA_SELF" --target=qt-kde --set-enabled=false --quiet ||
+    log "could not put KDE's files back now that Omarchy themes Qt; the next sync tries again"
 fi
 
 prepare_lock_file "$LOCK_FILE"

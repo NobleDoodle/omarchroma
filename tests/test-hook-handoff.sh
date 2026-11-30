@@ -64,6 +64,10 @@ done < packaging/systemd/hyprchromad.service
 chk "the test unit carries all eleven of the shipped unit's restrictions" "$(( ${#props[@]} / 2 ))" "11"
 
 make install DESTDIR="$ROOT/stage" >/dev/null 2>&1
+# Qt/KDE is checked writing below, which it does only on Omarchy before 4.6
+# (on 4.6 it is locked off), so the staged copy answers for that whatever
+# this machine runs.
+sed -i "/^omarchy_themes_qt() {\$/,/^}\$/c\\omarchy_themes_qt() { false; }" "$ROOT/stage/usr/bin/hyprchroma"
 L=$ROOT/stage/usr/lib/hyprchroma
 cat > "$ROOT/service-sync" <<EOF
 #!/bin/bash

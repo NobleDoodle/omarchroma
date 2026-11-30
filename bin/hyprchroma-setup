@@ -152,8 +152,8 @@ new_work_dir() {
   mkdir -- "$work_dir/build" "$work_dir/out" "$work_dir/sources"
 }
 
-# Omarchy 4.6 themes Qt itself (qtengine), so Qt/KDE is off unless asked for.
-# The same check as omarchy_themes_qt in bin/hyprchroma.
+# Omarchy 4.6 themes Qt itself (qtengine), so Qt/KDE is locked off there and
+# not offered. The same check as omarchy_themes_qt in bin/hyprchroma.
 omarchy_themes_qt() {
   [[ -e /usr/share/omarchy/bin/omarchy-theme-set-qt ]] ||
     [[ ${OMARCHY_PATH:-} == /* && -e $OMARCHY_PATH/bin/omarchy-theme-set-qt ]]
@@ -577,11 +577,8 @@ framework_line() {
   done < <(fold -s -w 57 <<<"$2" | sed 's/ *$//')
 }
 framework_line "GTK and GNOME" "Always on: GTK 3/4 and GNOME apps (needs adw-gtk-theme)"
-if omarchy_themes_qt; then
-  framework_line "Qt and KDE" "Off: Omarchy 4.6+ themes Qt itself; asked for below"
-else
+omarchy_themes_qt ||
   framework_line "Qt and KDE" "Always on: Qt and KDE apps, their colors and icons"
-fi
 framework_line "Thunderbird" "Its own window; writes a stylesheet into mail profiles"
 framework_line "Pear Desktop" "YouTube Music app, themed once you install it"
 framework_line "Dark Reader" "Tints web pages via the extension (needs python-plyvel)"
@@ -599,7 +596,6 @@ framework_line "Icons" "Theme-colored icons and folders (needs python-pillow)"
 cat <<'ALL'
 
 Yes switches on every one with something to theme here; no asks one by one.
-Qt and KDE is asked about on its own where Omarchy themes Qt itself.
 Nothing is downloaded or installed yet: each download or install asks first.
 ALL
 all_frameworks=no
@@ -607,26 +603,6 @@ if ask "Enable every framework"; then all_frameworks=yes; fi
 # One at a time, each section explains itself; all at once, a summary follows.
 explain() { if [[ $all_frameworks == yes ]]; then cat >/dev/null; else cat; fi; }
 section() { [[ $all_frameworks == yes ]] || head2 "$@"; }
-
-# Omarchy 4.6 themes Qt apps itself, through qtengine, and Qt/KDE here would
-# write kdeglobals beside it: off unless asked for, even with every framework
-# switched on. The default follows what is recorded, as the restart question's
-# does. Before 4.6 it is always on and not asked about.
-want_qt=yes
-if omarchy_themes_qt; then
-  head2 "Qt and KDE"
-  cat <<'QT'
-Omarchy 4.6 colors Qt apps itself, through qtengine. Hyprchroma can also
-write KDE's own color scheme and icon setting (kdeglobals), which KDE apps
-such as Dolphin and Kate read on top of that. Most people do not need both,
-so it is off unless you say so. The panel can switch it on or off later.
-QT
-  qt_recorded=$(jq -r '.frameworks.qtKde // "unset"' "${XDG_STATE_HOME:-$HOME/.local/state}/hyprchroma/settings.json" 2>/dev/null || echo unset)
-  qt_default=no
-  [[ $qt_recorded == true ]] && { qt_default=yes; note "It is on now."; }
-  want_qt=no
-  if ask "Include Qt and KDE" "$qt_default"; then want_qt=yes; fi
-fi
 
 section "Additional Apps"
 explain <<'TB'
@@ -758,7 +734,6 @@ if [[ $all_frameworks == yes ]]; then
   say ""
   say "Switching on:"
   say "  Thunderbird, Pear Desktop (YouTube Music), Dark Reader"
-  [[ $want_qt == yes ]] && omarchy_themes_qt && say "  Qt and KDE"
   [[ $want_flatpak == yes ]] && say "  Flatpak apps"
   [[ $want_browsers == yes ]] && say "  Additional browsers: $found_browsers"
   if [[ $icon_set == yaru || $icon_set == adwaita ]]; then
@@ -961,11 +936,11 @@ if [[ $want_thunderbird == no && $want_pear == no ]]; then
     note "Could not hide Additional Apps; Settings can do it."
 fi
 [[ $want_dark == yes ]] || hyprchroma framework remove dark-reader
-# Recorded either way where it was asked, so an earlier install's default (on)
-# does not outlive the answer. Switching it off puts kdeglobals back.
+# Locked off where Omarchy themes Qt itself, and recorded so: an install from
+# before 4.6 that had it on gets KDE's files put back here.
 if omarchy_themes_qt; then
-  hyprchroma --target=qt-kde --set-enabled="$( [[ $want_qt == yes ]] && echo true || echo false )" --quiet ||
-    note "Could not save the Qt and KDE choice; the panel can: its Qt and KDE row."
+  hyprchroma --target=qt-kde --set-enabled=false --quiet ||
+    note "Could not switch Qt and KDE off; the service does it at its next sync."
 fi
 # Opt-in, so a yes has to switch it on rather than just leave it listed --
 # which "framework restore" does.

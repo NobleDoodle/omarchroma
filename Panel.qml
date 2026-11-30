@@ -518,18 +518,24 @@ Panel {
   // removals. Rows are numbered by position in the visible list, so removing
   // one renumbers the rest rather than leaving a gap.
   readonly property var visibleFrameworks:
-    allFrameworks.filter(function(entry) {
+    frameworksHere.filter(function(entry) {
       return root.removedTargets.indexOf(root.targetKey(entry.target)) === -1
     })
   readonly property var hiddenFrameworks:
-    allFrameworks.filter(function(entry) {
+    frameworksHere.filter(function(entry) {
       return root.removedTargets.indexOf(root.targetKey(entry.target)) !== -1
+    })
+  // Qt and KDE is locked off where Omarchy themes Qt itself (4.6+), so it is
+  // not shown at all there: not as a row, and not in Settings.
+  readonly property var frameworksHere:
+    allFrameworks.filter(function(entry) {
+      return !(entry.target === "qt-kde" && root.omarchyThemesQt)
     })
   // What Settings offers to remove or add back: the optional frameworks, and
   // any other that was removed anyway (the CLI can remove GTK too), so whatever
   // is gone can always be brought back from here. Numbered in this order.
   readonly property var settingsFrameworks:
-    allFrameworks.filter(function(entry) {
+    frameworksHere.filter(function(entry) {
       return entry.optional === true || root.frameworkRemoved(entry.target)
     })
 
@@ -557,8 +563,8 @@ Panel {
   // Flatpak, additional browsers and Thunderbird are opt-in -- one widens
   // what every sandboxed app may read, the others write into profiles -- so
   // they are off unless settings record them on.
-  // qtKde is null until settings record it: its default depends on Omarchy,
-  // see omarchyThemesQt.
+  // qtKde is null until settings record it; on Omarchy 4.6 it is locked off
+  // whatever they record, see omarchyThemesQt.
   property var enabledTargets: ({
     gtk: true,
     qtKde: null,
@@ -580,15 +586,15 @@ Panel {
     var key = targetKey(target)
     if (key === "flatpak" || key === "browsers" || key === "thunderbird" || key === "icons")
       return enabledTargets[key] === true
-    if (key === "qtKde" && (enabledTargets.qtKde === null || enabledTargets.qtKde === undefined))
-      return !root.omarchyThemesQt
+    // Locked off where Omarchy themes Qt itself, whatever is recorded.
+    if (key === "qtKde" && root.omarchyThemesQt) return false
     return enabledTargets[key] !== false
   }
 
-  // Omarchy 4.6 themes Qt itself, through qtengine, so Qt/KDE here is off
-  // unless switched on. Decided the way the service decides it
-  // (omarchy_themes_qt in bin/hyprchroma): Omarchy's omarchy-theme-set-qt is
-  // there. Assumed until the check answers, so the row never flashes on.
+  // Omarchy 4.6 themes Qt itself, through qtengine, so Qt/KDE here is locked
+  // off and hidden. Decided the way the service decides it (omarchy_themes_qt
+  // in bin/hyprchroma): Omarchy's omarchy-theme-set-qt is there. Assumed
+  // until the check answers, so the row never flashes up.
   property bool omarchyThemesQt: true
   Process {
     id: omarchyQtProcess
@@ -602,6 +608,8 @@ Panel {
 
   function setTargetEnabled(target, enabled) {
     if (refreshProcess.running) return
+    // The bar's toggleQtKde included: the service refuses it there anyway.
+    if (target === "qt-kde" && root.omarchyThemesQt) return
     var key = targetKey(target)
     var next = {
       gtk: enabledTargets.gtk !== false,

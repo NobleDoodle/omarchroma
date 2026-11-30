@@ -164,8 +164,11 @@ With the bar widget:
   `Omarchroma-Icons-Alt`, and running Qt apps repaint without a restart.
   Switching Icons off puts back the name qtengine had.
 * GTK is always included. Qt/KDE is too before Omarchy 4.6; from 4.6, where
-  Omarchy colors Qt apps itself through qtengine, it is off unless you switch
-  it on (setup asks, and the panel's Qt and KDE row switches it). Dark Reader, Flatpak apps, Additional
+  Omarchy colors Qt apps itself through qtengine, it is locked off and hidden:
+  setup does not offer it, the panel shows no row for it, and
+  `hyprchroma --target=qt-kde --set-enabled=true` is refused. An install that
+  had it on before the upgrade gets KDE's files put back once, at the next
+  sync. Icons still reaches Qt apps. Dark Reader, Flatpak apps, Additional
   browsers, Icons and Additional Apps are optional. Additional Apps holds Thunderbird
   (off until you switch it on) and Pear Desktop (YouTube Music). Install the
   Dark Reader browser extension manually for it to theme on the next sync.

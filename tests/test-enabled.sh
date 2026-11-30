@@ -52,7 +52,7 @@ rm -f "$SETTINGS_FILE"
 chk "the sync reads them once, right after it takes the lock" \
   "$(grep -B1 '^read_framework_switches$' "$REPO/bin/hyprchroma" | head -1)" "fi"
 
-# --- Omarchy 4.6 themes Qt itself: Qt/KDE is off unless switched on ----------
+# --- Omarchy 4.6 themes Qt itself: Qt/KDE is locked off -----------------------
 # The check is stubbed both ways, so this machine's Omarchy does not decide it.
 eval "$(sed -n '/^omarchy_themes_qt()/,/^}$/p' "$REPO/bin/hyprchroma")"
 real_check=$(declare -f omarchy_themes_qt)
@@ -64,7 +64,7 @@ for omarchy in before-4.6 4.6; do
     results+="$(both qt-kde) "
   done
   want="enabled/enabled enabled/enabled disabled/disabled "
-  [[ $omarchy == 4.6 ]] && want="disabled/disabled enabled/enabled disabled/disabled "
+  [[ $omarchy == 4.6 ]] && want="disabled/disabled disabled/disabled disabled/disabled "
   chk "Qt/KDE on Omarchy $omarchy: nothing recorded, on, off" "$results" "$want"
   printf '{}' > "$SETTINGS_FILE"
   chk "...while GTK keeps its default (Omarchy $omarchy)" "$(both gtk)" "enabled/enabled"
@@ -112,3 +112,30 @@ rm -rf "$fake"
 # it used to record it on for every machine.
 chk "the switch's write records Qt/KDE's default from the same check" \
   "$(grep -c '^frameworks.setdefault("qtKde", sys.argv\[4\] == "true")$' "$REPO/bin/hyprchroma"),$(grep -c '^ *omarchy_themes_qt && qt_default=false$' "$REPO/bin/hyprchroma")" "1,1"
+
+# --- the lock, end to end, in a scratch home ---------------------------------
+# The real script, with the 4.6 check answered by a stub: refusing to switch
+# Qt/KDE on, and putting back KDE's files left from before 4.6 once.
+lock=$(mktemp -d)
+mkdir -p "$lock/bin" "$lock/home/.local/state/hyprchroma"
+cp -r "$REPO/lib" "$REPO/share" "$lock/"
+sed "/^omarchy_themes_qt() {\$/,/^}\$/c\\omarchy_themes_qt() { true; }" "$REPO/bin/hyprchroma" > "$lock/bin/hyprchroma"
+chmod +x "$lock/bin/hyprchroma"
+L(){ env -i PATH=/usr/bin HOME="$lock/home" XDG_RUNTIME_DIR="$lock/run" HYPRCHROMA_NO_AUTO_RESTART=1 "$lock/bin/hyprchroma" "$@"; }
+mkdir -p -m 700 "$lock/run"
+printf '{"frameworks":{"gtk":true}}\n' > "$lock/home/.local/state/hyprchroma/settings.json"
+out=$(L --target=qt-kde --set-enabled=true --quiet 2>&1); rc=$?
+chk "on 4.6, switching Qt/KDE on is refused, and says why" \
+  "$rc,$(grep -c 'Omarchy 4.6 themes Qt apps itself' <<<"$out"),$(jq -r '.frameworks.qtKde // "unset"' "$lock/home/.local/state/hyprchroma/settings.json")" "1,1,unset"
+eval "$(sed -n '/^qt_kde_left_applied()/,/^}$/p' "$REPO/bin/hyprchroma")"
+left(){ SETTINGS_FILE=$lock/home/.local/state/hyprchroma/settings.json HOME=$lock/home XDG_DATA_HOME= qt_kde_left_applied && echo revert || echo leave; }
+chk "a fresh 4.6 install, with none of KDE's files, has nothing put back" "$(left)" "leave"
+mkdir -p "$lock/home/.local/share/color-schemes"; : > "$lock/home/.local/share/color-schemes/Hyprchroma.colors"
+chk "KDE's files left from before 4.6 are put back" "$(left)" "revert"
+printf '{"frameworks":{"qtKde":false}}\n' > "$lock/home/.local/state/hyprchroma/settings.json"
+chk "...once: recorded off, they are not looked at again" "$(left)" "leave"
+chk "the sync does that before its lock, and the switch-off itself does not" \
+  "$(grep -B1 -A1 '^  "$HYPRCHROMA_SELF" --target=qt-kde --set-enabled=false --quiet ||$' "$REPO/bin/hyprchroma" | head -1)" 'if [[ -z $set_enabled ]] && omarchy_themes_qt && qt_kde_left_applied; then'
+rm -rf "$lock"
+chk "the panel hides the Qt and KDE row on 4.6, in the list and in Settings, and will not switch it" \
+  "$(grep -c 'return !(entry.target === "qt-kde" && root.omarchyThemesQt)' "$REPO/Panel.qml"),$(grep -c 'frameworksHere.filter' "$REPO/Panel.qml"),$(grep -c 'if (target === "qt-kde" && root.omarchyThemesQt) return$' "$REPO/Panel.qml"),$(grep -c 'if (key === "qtKde" && root.omarchyThemesQt) return false' "$REPO/Panel.qml")" "1,3,1,1"

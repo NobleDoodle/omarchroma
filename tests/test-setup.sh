@@ -300,8 +300,8 @@ chk "already on, n: off" "$(restart_answer confirm n)" "off"
 chk "a legacy force setting counts as on" "$(restart_answer force '')" "confirm"
 chk "yes always means on: no question asks to turn it off" \
   "$(grep -v '^[[:space:]]*#' $S | grep -ci 'ask "turn it off')" "0"
-chk "only the restart and Qt questions can default to yes, from what is recorded" \
-  "$(grep -E 'ask "[^"]*" "' $S | sed -E 's/.*ask "([^"]*)".*/\1/' | paste -sd'|')" "Include Qt and KDE|Show the restart list after each theme change"
+chk "only the restart question can default to yes" \
+  "$(grep -E 'ask "[^"]*" "' $S | grep -c .)" "1"
 chk "the question names the risk" \
   "$(grep -c 'save your work first' $S)" "1"
 chk "it leads with what yes does" \
@@ -340,31 +340,24 @@ chk "the frameworks block starts at the top and fits, with its question" \
 chk "...one line per framework, none wrapping" \
   "$(awk '/^Additional Apps$/{exit} length > 80' <<<"$second" | wc -l)" "0"
 
-# --- Omarchy 4.6: Qt and KDE is off unless asked for --------------------------
-# Omarchy themes Qt itself there (qtengine), so the overview says so, the
-# question is asked on its own -- even with every framework switched on -- and
-# return declines it.
+# --- Omarchy 4.6: Qt and KDE is locked off, and not offered -------------------
+# Omarchy themes Qt itself there (qtengine): the overview leaves it out, no
+# question is asked about it, even with every framework switched on, and the
+# answers line up as they do without it.
 RUN46=$(as_omarchy true)
 qt_home=$(mktemp -d)
-qt_out=$( ( unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_CACHE_HOME
-            export HOME=$qt_home
-            printf '\ny\n\nno\nno\nno\nno\nno\nno\nno\n' | timeout 30 ./$RUN46 2>&1 ) | sed 's/\x1b\[[0-9;]*m//g')
-chk "on 4.6 the overview says Qt and KDE is off, and why" \
-  "$(grep -c 'Qt and KDE           Off: Omarchy 4.6+ themes Qt itself; asked for below' <<<"$qt_out")" "1"
-chk "...it is asked about even with every framework on, and explained" \
-  "$(grep -c '^Qt and KDE$' <<<"$qt_out"),$(grep -c 'Omarchy 4.6 colors Qt apps itself, through qtengine' <<<"$qt_out")" "1,1"
-chk "...and return leaves it out of what is switched on" \
-  "$(sed -n '/^Switching on:/,/^$/p' <<<"$qt_out" | grep -c 'Qt and KDE')" "0"
 mkdir -p "$qt_home/.local/state/hyprchroma"
 printf '{"frameworks":{"qtKde":true}}\n' > "$qt_home/.local/state/hyprchroma/settings.json"
-qt_on=$( ( unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_CACHE_HOME
-           export HOME=$qt_home
-           printf '\ny\n\nno\nno\nno\nno\nno\nno\nno\n' | timeout 30 ./$RUN46 2>&1 ) | sed 's/\x1b\[[0-9;]*m//g')
-chk "...while a recorded on is kept by return" \
-  "$(grep -c 'It is on now.' <<<"$(sed -n '/^Qt and KDE$/,/^Additional Apps$/p' <<<"$qt_on")"),$(sed -n '/^Switching on:/,/^$/p' <<<"$qt_on" | grep -c '  Qt and KDE')" "1,1"
-chk "before 4.6 it is neither asked nor called off" \
-  "$(grep -c '^Qt and KDE$' <<<"$out"),$(grep -c 'Always on: Qt and KDE apps' <<<"$out")" "0,1"
-chk "the answer is recorded either way on 4.6, after the build" \
-  "$(grep -c 'hyprchroma --target=qt-kde --set-enabled=' $S),$(awk '/"\$here\/packaging" makepkg/{seen=1} /hyprchroma --target=qt-kde --set-enabled=/{print (seen?"after":"before")}' $S)" "1,after"
+qt_out=$( ( unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_CACHE_HOME
+            export HOME=$qt_home
+            printf '\ny\nno\nno\nno\nno\nno\nno\nno\n' | timeout 30 ./$RUN46 2>&1 ) | sed 's/\x1b\[[0-9;]*m//g')
+chk "on 4.6, with Qt/KDE recorded on, it is neither listed, asked about, nor switched on" \
+  "$(grep -cE '^ +Qt and KDE|Include Qt' <<<"$qt_out"),$(grep -c '^Switching on:' <<<"$qt_out")" "0,1"
+chk "...and the run goes on to the restart question and the consent, as without it" \
+  "$(grep -c 'Restart apps at theme change' <<<"$qt_out"),$(grep -c 'Setup cancelled; nothing was changed' <<<"$qt_out")" "1,1"
+chk "before 4.6 it is listed as always on, and not asked about" \
+  "$(grep -c 'Always on: Qt and KDE apps' <<<"$out"),$(grep -c 'Include Qt' $S)" "1,0"
+chk "on 4.6, after the build, it is recorded off, which puts back KDE's files" \
+  "$(grep -c '^  hyprchroma --target=qt-kde --set-enabled=false --quiet ||$' $S),$(grep -c 'set-enabled=true' <(grep 'qt-kde' $S)),$(awk '/"\$here\/packaging" makepkg/{seen=1} /hyprchroma --target=qt-kde --set-enabled=false/{print (seen?"after":"before")}' $S)" "1,0,after"
 rm -rf "$qt_home"
 rm -f "$RUN" "$RUN46"
