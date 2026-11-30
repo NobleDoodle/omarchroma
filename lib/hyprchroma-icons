@@ -264,7 +264,8 @@ SET_ROOTS = {"reversal": "Reversal", "yaru": "Yaru", "adwaita": "Adwaita"}
 FOLDER_MODES = ("background", "accent", "border", "yaru")
 # Part of every stamp below. Bump when the geometry or the recolor rules change.
 # 4: covers are written 0600, so every one is written again.
-VERSION = 4
+# 5: inode-directory always follows folder (see _recolor_folders_locked).
+VERSION = 5
 # A theme slug names a directory under ~/.config/omarchy/themes; anything that
 # could climb out of it is not one.
 _SLUG = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
@@ -1869,6 +1870,14 @@ def _recolor_folders_locked(slug: str, mode: str | None) -> dict[str, str]:
         if svg.is_symlink() and Path(os.readlink(svg)).name in written:
             replace_symlink(store / svg.name, Path(os.readlink(svg)).name)
             written.add(svg.name)
+    # A plain folder is asked for by its MIME type, inode-directory, before
+    # "folder": KDE apps such as Dolphin do. Reversal keeps that name beside
+    # folder; Adwaita keeps it under mimetypes, outside its places, so its own
+    # unrecolored folder showed for every folder without a name of its own
+    # (Music and Documents kept theirs). Whatever the set, it is the folder.
+    if "folder.svg" in written and "inode-directory.svg" not in written:
+        replace_symlink(store / "inode-directory.svg", "folder.svg")
+        written.add("inode-directory.svg")
     for stale in store.iterdir():
         if stale.name not in written:
             remove_entry(stale)

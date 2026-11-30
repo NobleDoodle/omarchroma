@@ -299,6 +299,10 @@ chk("Adwaita's folders take the accent as their front",
 chk("its user folders follow too, and keep their emblem's shape",
     ((places / "folder-music.svg").is_file(), (places / "user-home.svg").is_file(),
      'd="M1"' in (places / "folder-music.svg").read_text()), (True, True, True))
+chk("a plain folder, asked for by its MIME type (inode-directory, as Dolphin does), is the recolored folder",
+    (os.readlink(places / "inode-directory.svg"),
+     (H / ".icons/Omarchroma-Icons/places/scalable/inode-directory.svg").resolve() == (places / "folder.svg").resolve()),
+    ("folder.svg", True))
 chk("a place that only shares a folder blue is left as Adwaita draws it",
     ((places / "network-workgroup.svg").exists(), (places / "user-trash.svg").exists()), (False, False))
 status = json.loads((H / ".local/state/hyprchroma/icons/status.json").read_text())
