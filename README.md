@@ -168,6 +168,12 @@ With the bar widget:
   start. On Omarchy 4.6 Icons sets that one key to `Omarchroma-Icons` (before
   4.6 the Qt/KDE sync did), and puts back what was there when switched off. A
   KDE app opened before it was set shows Breeze until it is restarted.
+* A KDE app such as Dolphin keeps the previous theme's folder colors until it
+  is reopened: it redraws its view's icons only when Qt's palette changes,
+  which Omarchy does early in a theme change, before Icons has recolored them.
+  After a theme change it is listed with the apps to restart, like any app
+  still showing the old theme (the panel's restart list, `hyprchroma
+  stale-apps`). Files (Nautilus) and other GTK apps repaint on their own.
 * GTK is always included. Qt/KDE is too before Omarchy 4.6; from 4.6, where
   Omarchy colors Qt apps itself through qtengine, it is locked off and hidden:
   setup does not offer it, the panel shows no row for it, and
