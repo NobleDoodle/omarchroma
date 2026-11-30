@@ -163,6 +163,11 @@ With the bar widget:
   base change, Icons swaps it between `Omarchroma-Icons` and its second name,
   `Omarchroma-Icons-Alt`, and running Qt apps repaint without a restart.
   Switching Icons off puts back the name qtengine had.
+* KDE apps (Dolphin, Kate, Okular) ignore qtengine's icon theme outside Plasma:
+  they take `[Icons] Theme` from `~/.config/kdeglobals`, else Breeze, once at
+  start. On Omarchy 4.6 Icons sets that one key to `Omarchroma-Icons` (before
+  4.6 the Qt/KDE sync did), and puts back what was there when switched off. A
+  KDE app opened before it was set shows Breeze until it is restarted.
 * GTK is always included. Qt/KDE is too before Omarchy 4.6; from 4.6, where
   Omarchy colors Qt apps itself through qtengine, it is locked off and hidden:
   setup does not offer it, the panel shows no row for it, and

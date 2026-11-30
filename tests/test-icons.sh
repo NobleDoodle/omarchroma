@@ -405,6 +405,39 @@ chk("the panel lists and keys only the colors the theme has",
     (True, True))
 cli("revert")
 
+# -- KDE apps: kdeglobals names the icon theme they use --------------------------
+# KDE apps call KIconTheme::initTheme(), which outside Plasma ignores qtengine
+# and takes kdeglobals' [Icons] Theme, else Breeze. On Omarchy 4.6, where
+# Qt/KDE no longer writes it, Icons does: that one key, nothing else.
+text = "[General]\nfixed=Mono,10\n\n[Icons]\nTheme=breeze\nOther=1\n\n[KDE]\nSingleClick=false\n"
+chk("a key is read from its own group only", (ic.ini_value(text, "Icons", "Theme"), ic.ini_value(text, "KDE", "Theme")), ("breeze", None))
+chk("setting it changes that line and no other",
+    ic.ini_set(text, "Icons", "Theme", "Omarchroma-Icons"), text.replace("Theme=breeze", "Theme=Omarchroma-Icons"))
+chk("a group that is not there is added at the end", ic.ini_set("[General]\na=1\n", "Icons", "Theme", "X"), "[General]\na=1\n\n[Icons]\nTheme=X\n")
+chk("a key that is not there goes at the end of its group",
+    ic.ini_set("[Icons]\nOther=1\n\n[KDE]\nb=2\n", "Icons", "Theme", "X"), "[Icons]\nOther=1\nTheme=X\n\n[KDE]\nb=2\n")
+chk("and taking it out leaves the rest", ic.ini_set(text, "Icons", "Theme", None), text.replace("Theme=breeze\n", ""))
+ic.omarchy_themes_qt = lambda: False
+chk("before Omarchy 4.6, Qt/KDE writes it and Icons leaves it alone",
+    (ic.point_kde({}), (H / ".config/kdeglobals").exists()), (False, False))
+del ic.omarchy_themes_qt
+# Omarchy 4.6, as a dev checkout under OMARCHY_PATH, whatever this machine runs.
+(root / "omarchy/bin").mkdir(parents=True, exist_ok=True)
+(root / "omarchy/bin/omarchy-theme-set-qt").write_text("#!/bin/sh\n")
+kdeglobals = H / ".config/kdeglobals"
+kdeglobals.unlink(missing_ok=True)
+cli("apply")
+chk("on 4.6 an apply names the theme in a kdeglobals of its own, private to the user",
+    (kdeglobals.read_text(), oct(kdeglobals.stat().st_mode & 0o777)), ("[Icons]\nTheme=Omarchroma-Icons\n", "0o600"))
+cli("revert")
+chk("...which switching off takes away again", kdeglobals.exists(), False)
+kdeglobals.write_text(text)
+cli("apply")
+chk("a kdeglobals of the user's own keeps everything but that line",
+    kdeglobals.read_text(), text.replace("Theme=breeze", "Theme=Omarchroma-Icons"))
+cli("revert")
+chk("...and gets its own theme back", kdeglobals.read_text(), text)
+
 E
 
 # --- end to end: switching the framework on and off through hyprchroma --------

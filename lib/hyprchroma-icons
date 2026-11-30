@@ -2042,6 +2042,7 @@ def write_theme_pointers(base_changed: bool) -> None:
             dirty = True
         write_text(staged, pointer, 0o644)
     dirty |= point_qt(manifest, base_changed)
+    dirty |= point_kde(manifest)
     if dirty:
         write_json_file(_backup_dir() / "manifest.json", manifest)
     if base_changed or gsettings_get() != THEME_NAME:
@@ -2099,6 +2100,140 @@ def point_qt(manifest: dict, nudge: bool) -> bool:
     data["theme"]["iconTheme"] = wanted
     write_text(real, json.dumps(data, indent=2) + "\n")
     return dirty
+
+
+# ------------------------------------------------------------------ KDE --
+# KDE apps (Dolphin, Kate, Okular...) call KIconTheme::initTheme(), which under
+# any platform theme but Plasma's ignores the one qtengine names: it takes
+# [Icons] Theme from kdeglobals, else Breeze, for the app's whole life. Before
+# Omarchy 4.6 the Qt/KDE framework wrote that key; on 4.6, where that is
+# locked off, Icons writes it. Running KDE apps reload the theme's contents on
+# nudge_kde's signal; one started before the key was written keeps Breeze
+# until it restarts.
+
+_OMARCHY_PACKAGED_BIN = Path("/usr/share/omarchy/bin")
+
+
+def omarchy_themes_qt() -> bool:
+    """Omarchy 4.6 or later, decided as bin/hyprchroma decides it: its
+    omarchy-theme-set-qt is there."""
+    roots = [_OMARCHY_PACKAGED_BIN]
+    if os.environ.get("OMARCHY_PATH", "").startswith("/"):
+        roots.append(Path(os.environ["OMARCHY_PATH"]) / "bin")
+    return any(os.path.exists(root / "omarchy-theme-set-qt") for root in roots)
+
+
+def kdeglobals_path() -> Path:
+    return _xdg("XDG_CONFIG_HOME", ".config") / "kdeglobals"
+
+
+_GROUP = re.compile(r"^\s*\[([^\]]*)\]")
+
+
+def ini_value(text: str, group: str, key: str) -> str | None:
+    """A key's value in a KConfig file's group, or None. Line by line, as
+    KConfig reads it: no other tool's idea of an INI file rewrites the rest."""
+    current = None
+    for line in text.splitlines():
+        header = _GROUP.match(line)
+        if header:
+            current = header.group(1)
+            continue
+        if current == group:
+            name, sep, value = line.partition("=")
+            if sep and name.strip() == key:
+                return value.strip()
+    return None
+
+
+def ini_set(text: str, group: str, key: str, value: str | None) -> str:
+    """text with the key set to value in group (added, with the group, if
+    missing), or taken out when value is None. Every other line is kept as it
+    was, in order."""
+    lines = text.splitlines()
+    start = end = None
+    for index, line in enumerate(lines):
+        header = _GROUP.match(line)
+        if header and start is not None and end is None:
+            end = index
+        if header and header.group(1) == group and start is None:
+            start = index
+    if start is not None and end is None:
+        end = len(lines)
+    if start is None:
+        if value is None:
+            return text
+        if lines and lines[-1].strip():
+            lines.append("")
+        lines += [f"[{group}]", f"{key}={value}"]
+        return "\n".join(lines) + "\n"
+    found = None
+    for index in range(start + 1, end):
+        name, sep, _ = lines[index].partition("=")
+        if sep and name.strip() == key:
+            found = index
+            break
+    if found is not None:
+        if value is None:
+            del lines[found]
+        else:
+            lines[found] = f"{key}={value}"
+    elif value is not None:
+        insert = end
+        while insert > start + 1 and not lines[insert - 1].strip():
+            insert -= 1
+        lines.insert(insert, f"{key}={value}")
+    return "\n".join(lines) + "\n"
+
+
+def point_kde(manifest: dict) -> bool:
+    """Name this theme in kdeglobals on Omarchy 4.6, written through a dotfile
+    manager's link. What it named before, and whether there was a file at all,
+    is kept in manifest for revert, once. True when manifest changed."""
+    if not omarchy_themes_qt():
+        return False
+    path = kdeglobals_path()
+    real = Path(os.path.realpath(path))
+    existed = real.is_file()
+    if path.exists() and not existed:
+        return False  # not a file: something else is there
+    text = (safe_read(real, 1 << 20) if existed else "")
+    if text is None:
+        return False
+    current = ini_value(text, "Icons", "Theme")
+    if current == THEME_NAME:
+        return False
+    dirty = False
+    if "kdeglobals" not in manifest:
+        manifest["kdeglobals"] = {"existed": existed, "theme": current}
+        dirty = True
+    write_text(real, ini_set(text, "Icons", "Theme", THEME_NAME), None if existed else 0o600)
+    return dirty
+
+
+def restore_kde(manifest: dict) -> None:
+    """kdeglobals' icon theme back to what it was, if it still names this
+    theme; a file Icons made for it alone goes again."""
+    path = kdeglobals_path()
+    real = Path(os.path.realpath(path))
+    if not real.is_file():
+        return
+    text = safe_read(real, 1 << 20)
+    if text is None or ini_value(text, "Icons", "Theme") != THEME_NAME:
+        return
+    record = manifest.get("kdeglobals")
+    record = record if isinstance(record, dict) else {}
+    saved = record.get("theme")
+    # From the state folder, which anything running as this user can write:
+    # only an icon theme's name is put back.
+    saved = saved if isinstance(saved, str) and _ICON_NAME.fullmatch(saved) and len(saved) <= 128 else None
+    text = ini_set(text, "Icons", "Theme", saved)
+    if record.get("existed") is False and saved is None:
+        text = ini_set(text, "Icons", "Theme", None)
+        if text.strip() in ("", "[Icons]"):
+            remove_entry(real)
+            return
+    write_text(real, text)
 
 
 def nudge_qt() -> None:
@@ -2331,6 +2466,7 @@ def revert() -> None:
         for path_text, icon in originals.items():
             _restore_absolute(path_text, icon)
         restore_qt(manifest)
+        restore_kde(manifest)
         for name in (THEME_NAME, QT_ALT_NAME):
             link = public_icons() / name
             if link.is_symlink():
