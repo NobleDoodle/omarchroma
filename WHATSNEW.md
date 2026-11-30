@@ -1,5 +1,6 @@
-# What's new in 4.1.2
+# What's new in 4.2.0
 
-- Fixed: a KDE app watching its settings, such as EasyEffects, could freeze
-  and use more and more memory after a theme change. Omarchroma no longer
-  sends the signal that caused it; KDE apps take new colors on restart.
+- Omarchy 4.6: Qt and KDE is off unless you switch it on; Omarchy themes Qt.
+- Icons reach Qt apps too, and open ones repaint when your theme changes.
+- New icon set: Adwaita, with folders in your theme's colors (Icons, then d).
+- Yaru, which Omarchy 4.6 removes, can be installed again (Icons, then y).
