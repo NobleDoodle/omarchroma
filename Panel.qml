@@ -549,14 +549,16 @@ Panel {
     { target: "apps", label: "Additional Apps", icon: "󰀻", optional: true, menu: true }
   ]
 
-  // Under the Additional Apps row. Thunderbird is opt-in: it writes
-  // into mail profiles. Pear stays on unless settings say otherwise.
+  // Under the Additional Apps row. Thunderbird is opt-in: it writes into mail
+  // profiles. So is Vesktop: it writes into the user's own QuickCSS. Pear
+  // stays on unless settings say otherwise.
   // Open, and its row still there: Settings can remove the row while it is open.
   readonly property bool appsListShown: root.appsOpen && root.visibleFrameworks.some(function(entry) {
     return entry.menu === true
   })
   readonly property var appFrameworks: [
     { target: "thunderbird", label: "Thunderbird", icon: "󰇮" },
+    { target: "vesktop", label: "Vesktop (Discord)", icon: "󰙯" },
     { target: "pear", label: "Pear Desktop (YouTube Music)", icon: "󰎆" }
   ]
 
@@ -573,6 +575,7 @@ Panel {
     flatpak: false,
     browsers: false,
     thunderbird: false,
+    vesktop: false,
     icons: false
   })
 
@@ -584,7 +587,7 @@ Panel {
 
   function targetEnabled(target) {
     var key = targetKey(target)
-    if (key === "flatpak" || key === "browsers" || key === "thunderbird" || key === "icons")
+    if (key === "flatpak" || key === "browsers" || key === "thunderbird" || key === "vesktop" || key === "icons")
       return enabledTargets[key] === true
     // Locked off where Omarchy themes Qt itself, whatever is recorded.
     if (key === "qtKde" && root.omarchyThemesQt) return false
@@ -619,6 +622,7 @@ Panel {
       flatpak: enabledTargets.flatpak === true,
       browsers: enabledTargets.browsers === true,
       thunderbird: enabledTargets.thunderbird === true,
+      vesktop: enabledTargets.vesktop === true,
       icons: enabledTargets.icons === true
     }
     next[key] = enabled
@@ -1103,19 +1107,20 @@ Panel {
           flatpak: frameworks.flatpak === true,
           browsers: frameworks.browsers === true,
           thunderbird: frameworks.thunderbird === true,
+          vesktop: frameworks.vesktop === true,
           icons: frameworks.icons === true
         }
         // "force", from before it was removed, now means the confirmation.
         var mode = parsed.restartMode === "force" ? "confirm" : parsed.restartMode
         root.restartMode = root.restartModes.indexOf(mode) !== -1 ? mode : "off"
       } catch (error) {
-        root.enabledTargets = { gtk: true, qtKde: null, darkReader: true, pear: true, flatpak: false, browsers: false, thunderbird: false, icons: false }
+        root.enabledTargets = { gtk: true, qtKde: null, darkReader: true, pear: true, flatpak: false, browsers: false, thunderbird: false, vesktop: false, icons: false }
         root.restartMode = "off"
       }
     }
     onLoadFailed: {
       root.settingsLoaded = false
-      root.enabledTargets = { gtk: true, qtKde: null, darkReader: true, pear: true, flatpak: false, browsers: false, thunderbird: false, icons: false }
+      root.enabledTargets = { gtk: true, qtKde: null, darkReader: true, pear: true, flatpak: false, browsers: false, thunderbird: false, vesktop: false, icons: false }
       root.restartMode = "off"
     }
   }

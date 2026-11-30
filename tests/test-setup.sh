@@ -136,10 +136,10 @@ chk "declining is the default" "$(grep -c '\[y/N\]' $S)" "1"
 probe=$(mktemp); trap 'rm -f "$probe"' EXIT
 sed 's/adw-gtk-theme/definitely-not-a-package/g; s/python-plyvel/also-not-a-package/g' $RUN > "$probe"
 chmod +x "$probe"
-# n Thunderbird, n Pear, y Dark Reader. The next n declines whatever follows
-# (Flatpak, when it is installed here) so the Dark Reader dependency is the
-# one this run is about.
-want=$(printf '\nn\nn\nn\ny\nn\nno\n' | timeout 30 "$probe" 2>&1)
+# n Thunderbird, n Pear, n Vesktop, y Dark Reader. The next n declines
+# whatever follows (Flatpak, when it is installed here) so the Dark Reader
+# dependency is the one this run is about.
+want=$(printf '\nn\nn\nn\nn\ny\nn\nno\n' | timeout 30 "$probe" 2>&1)
 chk "a missing dependency is named" "$(grep -c 'These are missing' <<<"$want")" "1"
 chk "with what it is for" "$(grep -c 'GTK 3 apps follow the theme' <<<"$want")" "1"
 chk "and the command to get it" "$(grep -c 'sudo pacman -S --needed' <<<"$want")" "1"
@@ -170,7 +170,7 @@ chk "the check happens right where the question is answered, not after the build
 # browser happens to be this machine's actual default.
 dr_home=$(mktemp -d); trap 'rm -rf "$dr_home"' EXIT
 dr_out=$(export HOME="$dr_home"
-         printf '\nn\nn\nn\ny\nno\n' | timeout 30 "./$RUN" 2>&1)
+         printf '\nn\nn\nn\nn\ny\nno\n' | timeout 30 "./$RUN" 2>&1)
 chk "the store links appear live, at the point Dark Reader is chosen" \
   "$(grep -c 'Chrome Web Store' <<<"$dr_out")" "1"
 chk "before the build even starts" \
@@ -209,15 +209,15 @@ pear_probe=$(mktemp)
 sed 's/command -v pear-desktop/command -v definitely-not-pear/' $RUN > "$pear_probe"
 chmod +x "$pear_probe"
 pear_home=$(mktemp -d)
-# n: decline Thunderbird. y: include Pear. n: decline Dark Reader, so its
-# dependency never enters it. n: decline whatever is asked next. no: cancel
-# before the build.
+# n: decline Thunderbird. y: include Pear. n: decline Vesktop. n: decline
+# Dark Reader, so its dependency never enters it. n: decline whatever is
+# asked next. no: cancel before the build.
 # Setup sets its own PATH, so the run is traced instead: bash -x records every
 # command it executes, which is what the last checks read. (sudo -k, which
 # setup runs on exit to forget any cached password, asks for nothing.)
 pear_trace=$(mktemp); trap 'rm -rf "$pear_home"; rm -f "$pear_probe" "$pear_trace"' EXIT
 pear_out=$(export HOME="$pear_home"
-           printf '\nn\nn\ny\nn\nn\nno\n' | timeout 30 bash -x "$pear_probe" 2>"$pear_trace")
+           printf '\nn\nn\ny\nn\nn\nn\nno\n' | timeout 30 bash -x "$pear_probe" 2>"$pear_trace")
 chk "a missing, wanted Pear Desktop is named, and themed once it is installed" \
   "$(grep -c 'Pear Desktop is not installed here. The panel themes it once you install it.' <<<"$pear_out")" "1"
 chk "...with the exact app and package it means: Pear Desktop, pear-desktop-bin" \

@@ -175,8 +175,15 @@ With the bar widget:
   had it on before the upgrade gets KDE's files put back once, at the next
   sync. Icons still reaches Qt apps. Dark Reader, Flatpak apps, Additional
   browsers, Icons and Additional Apps are optional. Additional Apps holds Thunderbird
-  (off until you switch it on) and Pear Desktop (YouTube Music). Install the
+  (off until you switch it on), Pear Desktop (YouTube Music) and Vesktop (Discord,
+  off until you switch it on). Install the
   Dark Reader browser extension manually for it to theme on the next sync.
+* Vesktop (Discord) is themed through its QuickCSS, which it applies at once:
+  Omarchroma keeps one block at the top of `~/.config/vesktop/settings/quickCss.css`
+  (and the Flatpak's), between two marker lines, on Discord's own color
+  variables. Your own QuickCSS stays as it is and, coming after the block, wins.
+  Switching it off takes out exactly that block. QuickCSS has to be on in
+  Vesktop's settings, as it is unless you turned it off.
 * Dark Reader is themed in every browser profile it is installed in, not only
   your default browser: Chromium, Chrome, Brave, Brave Origin, Vivaldi, Helium,
   Firefox, Floorp, Zen, LibreWolf and Waterfox. A browser that is open is themed

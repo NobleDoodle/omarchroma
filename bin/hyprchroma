@@ -199,16 +199,17 @@ target_key() {
     flatpak) printf 'flatpak' ;;
     browsers) printf 'browsers' ;;
     thunderbird) printf 'thunderbird' ;;
+    vesktop) printf 'vesktop' ;;
     icons) printf 'icons' ;;
     *) return 1 ;;
   esac
 }
 
-# Additional Apps is one panel row with two frameworks behind it. Removing the
-# row reverts both and remembers how each was set, so putting the row back
-# restores those switches instead of turning both on.
+# Additional Apps is one panel row with three frameworks behind it. Removing
+# the row reverts each and remembers how each was set, so putting the row back
+# restores those switches instead of turning them all on.
 framework_apps() {
-  local action=$1 saved_pear saved_thunderbird
+  local action=$1 saved_pear saved_thunderbird saved_vesktop
   if [[ $action == remove ]]; then
     /usr/bin/python3 -I - "$HYPRCHROMA_LIB/hyprchroma-state" "$SETTINGS_FILE" <<'PY'
 import sys; HELPER = sys.argv.pop(1)
@@ -225,11 +226,13 @@ if "apps" not in removed:
     def flag(key, default):
         value = frameworks.get(key, default)
         return value if isinstance(value, bool) else default
-    data["appsSaved"] = {"pear": flag("pear", True), "thunderbird": flag("thunderbird", False)}
+    data["appsSaved"] = {"pear": flag("pear", True), "thunderbird": flag("thunderbird", False),
+                         "vesktop": flag("vesktop", False)}
     subprocess.run([HELPER, "write-file", "--path", str(path), "--mode", "644"],
                    input=(json.dumps(data, indent=2) + "\n").encode(), check=True)
 PY
     "$HYPRCHROMA_SELF" --target=thunderbird --set-enabled=false --quiet || true
+    "$HYPRCHROMA_SELF" --target=vesktop --set-enabled=false --quiet || true
     "$HYPRCHROMA_SELF" --target=pear --set-enabled=false --quiet || true
     /usr/bin/python3 -I - "$HYPRCHROMA_LIB/hyprchroma-state" "$SETTINGS_FILE" <<'PY'
 import sys; HELPER = sys.argv.pop(1)
@@ -247,7 +250,7 @@ subprocess.run([HELPER, "write-file", "--path", str(path), "--mode", "644"],
                input=(json.dumps(data, indent=2) + "\n").encode(), check=True)
 PY
   else
-    read -r saved_pear saved_thunderbird < <(/usr/bin/python3 -I - "$HYPRCHROMA_LIB/hyprchroma-state" "$SETTINGS_FILE" <<'PY'
+    read -r saved_pear saved_thunderbird saved_vesktop < <(/usr/bin/python3 -I - "$HYPRCHROMA_LIB/hyprchroma-state" "$SETTINGS_FILE" <<'PY'
 import sys; HELPER = sys.argv.pop(1)
 import json, subprocess
 from pathlib import Path
@@ -259,15 +262,19 @@ except (OSError, ValueError):
 data["removed"] = sorted(entry for entry in data.get("removed", []) if entry != "apps")
 saved = data.pop("appsSaved", None)
 if not isinstance(saved, dict):
-    saved = {"pear": True, "thunderbird": False}
+    saved = {"pear": True, "thunderbird": False, "vesktop": False}
 subprocess.run([HELPER, "write-file", "--path", str(path), "--mode", "644"],
                input=(json.dumps(data, indent=2) + "\n").encode(), check=True)
 print("true" if saved.get("pear") is True else "false",
-      "true" if saved.get("thunderbird") is True else "false")
+      "true" if saved.get("thunderbird") is True else "false",
+      "true" if saved.get("vesktop") is True else "false")
 PY
 )
     if [[ $saved_thunderbird == true ]]; then
       "$HYPRCHROMA_SELF" --target=thunderbird --set-enabled=true --quiet || true
+    fi
+    if [[ $saved_vesktop == true ]]; then
+      "$HYPRCHROMA_SELF" --target=vesktop --set-enabled=true --quiet || true
     fi
     if [[ $saved_pear == true ]]; then
       "$HYPRCHROMA_SELF" --target=pear --set-enabled=true --quiet || true
@@ -541,6 +548,7 @@ for argument in "$@"; do
     --target=flatpak) target="flatpak" ;;
     --target=browsers) target="browsers" ;;
     --target=thunderbird) target="thunderbird" ;;
+    --target=vesktop) target="vesktop" ;;
     --target=icons) target="icons" ;;
     --set-enabled=true) set_enabled="true" ;;
     --set-enabled=false) set_enabled="false" ;;
@@ -548,7 +556,7 @@ for argument in "$@"; do
     --restart-mode=off) restart_mode="off" ;;
     -h|--help)
       cat <<'USAGE'
-Usage: hyprchroma [--target=gtk|qt-kde|dark-reader|pear|flatpak|browsers|thunderbird|icons]
+Usage: hyprchroma [--target=gtk|qt-kde|dark-reader|pear|flatpak|browsers|thunderbird|vesktop|icons]
                   [--set-enabled=true|false] [--force] [--quiet] [--notify]
        hyprchroma daemon           watch for changes and keep everything in step
        hyprchroma install-hooks    place the Omarchy theme and font hooks
@@ -700,6 +708,7 @@ command -v python3 >/dev/null || fail "python3 is not available"
 [[ -x "$HYPRCHROMA_LIB/sync-gtk-theme" ]] || fail "GTK synchronizer is missing"
 [[ -x "$HYPRCHROMA_LIB/sync-qt-kde-theme" ]] || fail "Qt/KDE synchronizer is missing"
 [[ -f "$HYPRCHROMA_SHARE/pear-theme.css.template" ]] || fail "Pear CSS template is missing"
+[[ -f "$HYPRCHROMA_SHARE/vesktop-theme.css.template" ]] || fail "Vesktop CSS template is missing"
 [[ -x "$HYPRCHROMA_LIB/hyprchroma-dark-reader" ]] || fail "Dark Reader helper is missing"
 [[ -x "$HYPRCHROMA_LIB/hyprchroma-state" ]] || fail "state helper is missing"
 [[ -x "$HYPRCHROMA_LIB/hyprchroma-icons" ]] || fail "icons helper is missing"
@@ -756,9 +765,9 @@ target_enabled() {
   # Flatpak is opt-in: it widens what every sandboxed app may read, which is
   # not something an install, an upgrade or a different toggle may do on the
   # user's behalf. Additional browsers and Thunderbird are too: each writes
-  # into profiles. So is Icons: it points every Omarchy theme at another icon
+  # into profiles. So is Vesktop: it writes into the user's own QuickCSS. So is Icons: it points every Omarchy theme at another icon
   # theme. Only a recorded true turns any of these on.
-  [[ $key == flatpak || $key == browsers || $key == thunderbird || $key == icons ]] && default=false
+  [[ $key == flatpak || $key == browsers || $key == thunderbird || $key == vesktop || $key == icons ]] && default=false
   # Locked off where Omarchy themes Qt itself (4.6+): see omarchy_themes_qt.
   [[ $key == qtKde ]] && omarchy_themes_qt && return 1
   if (( ${FRAMEWORKS_READ:-0} )); then
@@ -833,6 +842,7 @@ frameworks.setdefault("qtKde", sys.argv[4] == "true")
 frameworks.setdefault("flatpak", False)
 frameworks.setdefault("browsers", False)
 frameworks.setdefault("thunderbird", False)
+frameworks.setdefault("vesktop", False)
 frameworks.setdefault("icons", False)
 frameworks[key] = enabled
 atomic_write(path, json.dumps(settings, indent=2) + "\n")
@@ -1035,6 +1045,12 @@ pear_installed=0
 if command -v pear-desktop >/dev/null || [[ -d "$HOME/.config/YouTube Music" ]]; then
   pear_installed=1
 fi
+# Vesktop's settings folder appears when it is first started; a sync after
+# that themes it, rather than waiting for the next theme change.
+vesktop_present=0
+if [[ -d ${XDG_CONFIG_HOME:-$HOME/.config}/vesktop/settings || -d $HOME/.var/app/dev.vencord.Vesktop/config/vesktop/settings ]]; then
+  vesktop_present=1
+fi
 
 fingerprint=$(
   printf '%s\n' \
@@ -1044,7 +1060,7 @@ fingerprint=$(
     "$dark_foreground" "$light_foreground" "$bright_foreground" "$accent" \
     "$muted" "$red" "$bright_red" "$green" "$bright_green" \
     "$yellow" "$bright_yellow" "$blue" "$magenta" \
-    "$dark_reader_signature" "$pear_installed" \
+    "$dark_reader_signature" "$pear_installed" "$vesktop_present" \
     "$(omarchy font current 2>/dev/null || true)" \
     "$(jq -c '.frameworks // {}' "$SETTINGS_FILE" 2>/dev/null || echo '{}')" |
     sha256sum | cut -d' ' -f1
@@ -1380,7 +1396,7 @@ PY
 
 lane_files() {
   flatpak_state="disabled" browsers_state="disabled" browsers_summary=""
-  thunderbird_state="disabled" thunderbird_summary=""
+  thunderbird_state="disabled" thunderbird_summary="" vesktop_state="disabled" vesktop_summary=""
   if [[ ( $target == "all" || $target == "flatpak" ) ]] && target_enabled flatpak; then
     log "synchronizing Flatpak apps"
     # Read access to the theme files, granted once; the files themselves are
@@ -1422,6 +1438,41 @@ lane_files() {
   fi
   lane_result thunderbird_state "$thunderbird_state"
   lane_result thunderbird_summary "$thunderbird_summary"
+  if [[ ( $target == "all" || $target == "vesktop" ) ]] && target_enabled vesktop; then
+    log "synchronizing Vesktop"
+    # Every value already passed color()'s #rrggbb check. The text on the
+    # accent is the theme's darkest background on a dark theme, its brightest
+    # foreground on a light one.
+    vesktop_on_accent=$darker_background
+    [[ $mode == light ]] && vesktop_on_accent=$bright_foreground
+    sed \
+      -e "s/^  --om-bg: .*;/  --om-bg: $background;/" \
+      -e "s/^  --om-bg-dark: .*;/  --om-bg-dark: $dark_background;/" \
+      -e "s/^  --om-bg-darker: .*;/  --om-bg-darker: $darker_background;/" \
+      -e "s/^  --om-surface: .*;/  --om-surface: $lighter_background;/" \
+      -e "s/^  --om-selection: .*;/  --om-selection: $selection;/" \
+      -e "s/^  --om-muted: .*;/  --om-muted: $muted;/" \
+      -e "s/^  --om-fg: .*;/  --om-fg: $foreground;/" \
+      -e "s/^  --om-fg-dim: .*;/  --om-fg-dim: $dark_foreground;/" \
+      -e "s/^  --om-fg-soft: .*;/  --om-fg-soft: $light_foreground;/" \
+      -e "s/^  --om-fg-bright: .*;/  --om-fg-bright: $bright_foreground;/" \
+      -e "s/^  --om-accent: .*;/  --om-accent: $accent;/" \
+      -e "s/^  --om-on-accent: .*;/  --om-on-accent: $vesktop_on_accent;/" \
+      -e "s/^  --om-red: .*;/  --om-red: $red;/" \
+      -e "s/^  --om-green: .*;/  --om-green: $green;/" \
+      -e "s/^  --om-yellow: .*;/  --om-yellow: $yellow;/" \
+      -e "s/^  --om-blue: .*;/  --om-blue: $blue;/" \
+      "$HYPRCHROMA_SHARE/vesktop-theme.css.template" |
+      "$HYPRCHROMA_LIB/hyprchroma-state" write-file --path "$DATA_DIR/vesktop-theme.css" --mode 644
+    vesktop_output=$("$HYPRCHROMA_LIB/hyprchroma-state" \
+      --state-dir "$STATE_DIR" --data-dir "$DATA_DIR" sync-vesktop) ||
+      lane_fail "Vesktop synchronization failed"
+    vesktop_state=${vesktop_output%%$'\n'*}
+    vesktop_summary=${vesktop_output#*$'\n'}
+    if [[ -n $vesktop_summary ]]; then log "vesktop: $vesktop_summary"; fi
+  fi
+  lane_result vesktop_state "$vesktop_state"
+  lane_result vesktop_summary "$vesktop_summary"
 }
 
 lane_dark_reader() {
@@ -1597,7 +1648,7 @@ for index in "${!lane_names[@]}"; do
   if [[ -f $lane_dir/$name.res ]]; then
     while IFS= read -r -d '' key && IFS= read -r -d '' value; do
       case $key in
-        icons_state|icons_summary|pear_state|flatpak_state|browsers_state|browsers_summary|thunderbird_state|thunderbird_summary|dark_reader_exit)
+        icons_state|icons_summary|pear_state|flatpak_state|browsers_state|browsers_summary|thunderbird_state|thunderbird_summary|vesktop_state|vesktop_summary|dark_reader_exit)
           printf -v "$key" '%s' "$value" ;;
         failure) [[ -n $lane_failure ]] || lane_failure=$value ;;
       esac
@@ -1625,7 +1676,7 @@ fi
 # Omarchy 4.6 -- rather than synchronized for a sync that never ran it.
 qt_kde_status=$qt_kde_deferred
 target_enabled qt-kde || qt_kde_status=disabled
-/usr/bin/python3 -I - "$HYPRCHROMA_LIB/hyprchroma-state" "$STATUS_FILE" "$theme_name" "$fingerprint" "$pear_state" "$target" "$dark_reader_exit" "$qt_kde_status" "$flatpak_state" "$browsers_state" "$thunderbird_state" "$theme_changed" "$icons_state" "$icons_apps_signature" <<'PY'
+/usr/bin/python3 -I - "$HYPRCHROMA_LIB/hyprchroma-state" "$STATUS_FILE" "$theme_name" "$fingerprint" "$pear_state" "$target" "$dark_reader_exit" "$qt_kde_status" "$flatpak_state" "$browsers_state" "$thunderbird_state" "$theme_changed" "$icons_state" "$icons_apps_signature" "$vesktop_state" <<'PY'
 import sys; HELPER = sys.argv.pop(1)  # this installation's own helper, handed over by the shell
 import json
 import os
@@ -1658,7 +1709,7 @@ state.update({
     "lastSync": datetime.now(timezone.utc).isoformat(),
 })
 (pear_state, target, dark_reader_exit, qt_kde_deferred, flatpak_state, browsers_state,
- thunderbird_state, theme_changed, icons_state, icons_apps) = sys.argv[4:]
+ thunderbird_state, theme_changed, icons_state, icons_apps, vesktop_state) = sys.argv[4:]
 # The baseline every stale-application question measures against; moved only
 # by a real change, never by a sync that found everything already current.
 if theme_changed == "1" or "themeChangedAt" not in state:
@@ -1677,6 +1728,8 @@ if target in {"all", "browsers"}:
     state["browsers"] = browsers_state
 if target in {"all", "thunderbird"}:
     state["thunderbird"] = thunderbird_state
+if target in {"all", "vesktop"}:
+    state["vesktop"] = vesktop_state
 if target in {"all", "icons"}:
     state["icons"] = icons_state
 if icons_apps:
@@ -1719,6 +1772,12 @@ else
                    not-installed) message="Thunderbird is not installed" ;;
                    *) message="Thunderbird is switched off" ;;
                  esac ;;
+    vesktop) case "$vesktop_state" in
+               synchronized) message="Vesktop: $vesktop_summary; it changes at once" ;;
+               not-installed) message="Vesktop is not installed, or has not been started yet" ;;
+               failed) message="Vesktop: $vesktop_summary" ;;
+               *) message="Vesktop is switched off" ;;
+             esac ;;
     icons) case "$icons_state" in
              synchronized) message="Icons synchronized: $icons_summary" ;;
              missing|failed) message="Icons: $icons_summary" ;;
@@ -1737,6 +1796,7 @@ else
        [[ $flatpak_state == "synchronized" ]] && synced+=("Flatpak apps")
        [[ $browsers_state == "synchronized" || $browsers_state == "pending" ]] && synced+=("additional browsers")
        [[ $thunderbird_state == "synchronized" || $thunderbird_state == "pending" ]] && synced+=("Thunderbird")
+       [[ $vesktop_state == "synchronized" ]] && synced+=("Vesktop")
        [[ $icons_state == "synchronized" ]] && synced+=("icons")
        if (( ${#synced[@]} == 0 )); then
          message="nothing to synchronize; every framework is switched off"

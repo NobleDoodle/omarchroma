@@ -42,7 +42,7 @@ chk "no shell script creates its own temporary" \
 # icon theme's index and directory keeper, and kdeglobals -- go in one
 # write-files request from its merge step.
 chk "shell writes route through the audited helper" \
-  "$(count 'hyprchroma-state\" write-file' bin/hyprchroma lib/sync-qt-kde-theme lib/sync-gtk-theme)" "7"
+  "$(count 'hyprchroma-state\" write-file' bin/hyprchroma lib/sync-qt-kde-theme lib/sync-gtk-theme)" "8"
 chk "...and the Qt/KDE generator's all go in one request" \
   "$(count '\[HELPER, "write-files"\]' lib/sync-qt-kde-theme),$(count 'write-file"' lib/sync-qt-kde-theme)" "1,0"
 

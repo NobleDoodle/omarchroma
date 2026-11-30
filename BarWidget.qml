@@ -103,6 +103,7 @@ BarWidget {
     function toggleDarkReader(): void { root.toggleFramework("dark-reader") }
     function togglePear(): void { root.toggleFramework("pear") }
     function toggleThunderbird(): void { root.toggleFramework("thunderbird") }
+    function toggleVesktop(): void { root.toggleFramework("vesktop") }
     function toggleFlatpak(): void { root.toggleFramework("flatpak") }
     function toggleBrowsers(): void { root.toggleFramework("browsers") }
     function toggleIcons(): void { root.toggleFramework("icons") }

@@ -581,6 +581,7 @@ omarchy_themes_qt ||
   framework_line "Qt and KDE" "Always on: Qt and KDE apps, their colors and icons"
 framework_line "Thunderbird" "Its own window; writes a stylesheet into mail profiles"
 framework_line "Pear Desktop" "YouTube Music app, themed once you install it"
+framework_line "Vesktop" "Discord, through its QuickCSS; changes as you switch themes"
 framework_line "Dark Reader" "Tints web pages via the extension (needs python-plyvel)"
 if [[ $has_flatpak == yes ]]; then
   framework_line "Flatpak apps" "Flatpak apps read your colors: four read-only permissions"
@@ -620,6 +621,15 @@ regardless of what the rest of the desktop looks like.
 PEAR
 want_pear=no
 if [[ $all_frameworks == yes ]] || ask "Include Pear Desktop (YouTube Music)"; then want_pear=yes; fi
+explain <<'VESKTOP'
+Vesktop is a Discord app. Hyprchroma can color it from your theme by writing
+a block at the top of its QuickCSS, which Vesktop applies at once, so it
+changes as you switch themes without a restart. Your own QuickCSS rules stay
+as they are and still win. It writes into a file of yours, so it is off
+unless you say so.
+VESKTOP
+want_vesktop=no
+if [[ $all_frameworks == yes ]] || ask "Include Vesktop (Discord)"; then want_vesktop=yes; fi
 
 section "Dark Reader"
 explain <<'DR'
@@ -733,7 +743,7 @@ fi
 if [[ $all_frameworks == yes ]]; then
   say ""
   say "Switching on:"
-  say "  Thunderbird, Pear Desktop (YouTube Music), Dark Reader"
+  say "  Thunderbird, Pear Desktop (YouTube Music), Vesktop (Discord), Dark Reader"
   [[ $want_flatpak == yes ]] && say "  Flatpak apps"
   [[ $want_browsers == yes ]] && say "  Additional browsers: $found_browsers"
   if [[ $icon_set == yaru || $icon_set == adwaita ]]; then
@@ -919,9 +929,9 @@ run_sudo pacman -U --needed -- "$built_package" ||
 
 # --- apply the choices, now that the tool exists --------------------------
 head2 "Applying your choices"
-# Thunderbird is opt-in, so a yes has to switch it on. Pear stays on unless
-# it was declined. Declining both hides the Additional Apps row; saying yes
-# to either leaves the row up and sets each switch on its own.
+# Thunderbird and Vesktop are opt-in, so a yes has to switch each on. Pear
+# stays on unless it was declined. Declining all three hides the Additional
+# Apps row; saying yes to any leaves the row up and sets each switch on its own.
 if [[ $want_thunderbird == yes ]]; then
   hyprchroma --target=thunderbird --set-enabled=true --quiet ||
     note "Could not switch Thunderbird on; the panel can do it: open Additional Apps."
@@ -931,7 +941,13 @@ fi
 if [[ $want_pear == no ]]; then
   hyprchroma --target=pear --set-enabled=false --quiet || true
 fi
-if [[ $want_thunderbird == no && $want_pear == no ]]; then
+if [[ $want_vesktop == yes ]]; then
+  hyprchroma --target=vesktop --set-enabled=true --quiet ||
+    note "Could not switch Vesktop on; the panel can do it: open Additional Apps."
+else
+  hyprchroma --target=vesktop --set-enabled=false --quiet || true
+fi
+if [[ $want_thunderbird == no && $want_pear == no && $want_vesktop == no ]]; then
   hyprchroma framework remove apps ||
     note "Could not hide Additional Apps; Settings can do it."
 fi

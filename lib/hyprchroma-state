@@ -96,7 +96,7 @@ os.environ["PATH"] = trusted_path()
 APP_COLOR_SCHEME_GROUP = "UiSettings"
 APP_COLOR_SCHEME_KEY = "ColorScheme"
 
-TARGETS = ("gtk", "qt-kde", "pear", "flatpak", "browsers", "thunderbird")
+TARGETS = ("gtk", "qt-kde", "pear", "flatpak", "browsers", "thunderbird", "vesktop")
 
 # Which snapshot entries belong to which framework, so a single framework can be
 # reverted on its own when its toggle is switched off.
@@ -107,6 +107,7 @@ TARGET_FILE_KEYS = {
     "flatpak": (),
     "browsers": (),
     "thunderbird": (),
+    "vesktop": (),
 }
 
 # A Flatpak app reads its configuration from a directory of its own, so none of
@@ -167,6 +168,7 @@ STOCK_ABSENT_FILES = {
     "flatpak": (),
     "browsers": (),
     "thunderbird": (),
+    "vesktop": (),
 }
 
 
@@ -5294,6 +5296,104 @@ def restore_target_stock(snapshot_dir, manifest, target):
         remove_flatpak_grants(FLATPAK_FILESYSTEMS, FLATPAK_UNSET_ENV)
 
 
+# ---------------------------------------------------------------- Vesktop --
+# Vesktop (Discord, with Vencord) watches its QuickCSS file and applies it the
+# moment it changes, while the settings that would enable a theme file are only
+# read at start and written back from memory. So the theme goes into QuickCSS:
+# one block between two marker lines, first in the file, so the user's own
+# rules after it still win. Only a whole begin/end pair is ever replaced or
+# removed; anything else in the file is the user's and stays as it is.
+
+VESKTOP_BEGIN = ("/* Omarchroma: begin. Written from your Omarchy theme at every theme"
+                 " change; edits between these two lines are replaced. */")
+VESKTOP_END = "/* Omarchroma: end */"
+VESKTOP_LIMIT = 1 << 20
+
+
+def vesktop_dirs():
+    """Vesktop's configuration folders that it has made: the package's, and the
+    Flatpak's. One never started has none, and nothing is made for it."""
+    config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+    found = []
+    for directory in (config / "vesktop", Path.home() / ".var/app/dev.vencord.Vesktop/config/vesktop"):
+        if (directory / "settings").is_dir():
+            found.append(directory)
+    return found
+
+
+def strip_vesktop_block(text):
+    """text without Omarchroma's block, and whether one was there; None when
+    the markers do not make whole pairs, so nothing of the user's is cut."""
+    lines = text.split("\n")
+    begins = [i for i, line in enumerate(lines) if line.strip() == VESKTOP_BEGIN]
+    ends = [i for i, line in enumerate(lines) if line.strip() == VESKTOP_END]
+    if len(begins) != len(ends) or any(b >= e for b, e in zip(begins, ends)) or any(
+            e >= b for e, b in zip(ends, begins[1:])):
+        return None, False
+    if not begins:
+        return text, False
+    keep, skip = [], set()
+    for b, e in zip(begins, ends):
+        skip.update(range(b, e + 1))
+        # The blank line the block was written with.
+        if e + 1 < len(lines) and not lines[e + 1].strip():
+            skip.add(e + 1)
+    keep = [line for i, line in enumerate(lines) if i not in skip]
+    return "\n".join(keep), True
+
+
+def sync_vesktop(state_dir, data_dir, revert=False):
+    """Write -- or, with revert, take out -- Omarchroma's block in every
+    Vesktop's QuickCSS. Returns (state, summary)."""
+    dirs = vesktop_dirs()
+    if not dirs:
+        return ("not-installed", "") if not revert else ("reverted", "")
+    block = None
+    if not revert:
+        block = safe_read(data_dir / "vesktop-theme.css", 256 * 1024)
+        if block is None:
+            return "failed", "its stylesheet was not generated"
+    done, notes = [], []
+    for directory in dirs:
+        path = directory / "settings" / "quickCss.css"
+        real = Path(os.path.realpath(path))
+        exists = real.exists()
+        if exists and not real.is_file():
+            notes.append(f"{path} is not a file; left alone")
+            continue
+        text = safe_read(real, VESKTOP_LIMIT) if exists else ""
+        if text is None:
+            notes.append(f"{path} could not be read, or is over 1 MiB; left alone")
+            continue
+        rest, had = strip_vesktop_block(text)
+        if rest is None:
+            notes.append("its QuickCSS has a broken Omarchroma block; fix or remove its marker lines")
+            continue
+        if revert:
+            if had:
+                atomic_write(real, rest.encode())
+            done.append(str(directory))
+            continue
+        new = (VESKTOP_BEGIN + "\n" + block.strip("\n") + "\n" + VESKTOP_END + "\n\n"
+               + rest.lstrip("\n")).rstrip("\n") + "\n"
+        if new != text:
+            atomic_write(real, new.encode(), None if exists else 0o644)
+        done.append(str(directory))
+        # Vesktop's own file, read as every file of another program's is here.
+        raw = safe_read(directory / "settings" / "settings.json", VESKTOP_LIMIT)
+        try:
+            settings = json.loads(raw) if raw is not None else {}
+        except ValueError:
+            settings = {}
+        if isinstance(settings, dict) and settings.get("useQuickCss") is False:
+            notes.append("QuickCSS is switched off in Vesktop; switch it on to see the theme")
+    if revert:
+        return "reverted", "; ".join(notes)
+    if not done:
+        return "failed", "; ".join(notes)
+    return "synchronized", "; ".join(["Vesktop"] + notes)
+
+
 def restore(state_dir, data_dir, targets, mode):
     snapshot_dir = state_dir / "original"
     manifest = read_json(snapshot_dir / "manifest.json")
@@ -5304,6 +5404,11 @@ def restore(state_dir, data_dir, targets, mode):
             if state == "pending":
                 print(f"Hyprchroma: browsers reverted: {summary}")
                 continue
+        elif target == "vesktop":
+            # Its own block, found by its markers: the same either way.
+            state, summary = sync_vesktop(state_dir, data_dir, revert=True)
+            if summary:
+                print(f"Hyprchroma: vesktop: {summary}")
         elif target == "thunderbird":
             # Same write as a Firefox profile, kept under its own manifest key.
             state, summary, _ = sync_thunderbird(state_dir, data_dir, revert=True)
@@ -5419,6 +5524,8 @@ def main():
                           help="only finish work a waiter left outstanding")
     sub.add_parser("watch-browsers-exit")
     sub.add_parser("detect-browsers")
+    vesktop = sub.add_parser("sync-vesktop")
+    vesktop.add_argument("--revert", action="store_true")
     thunderbird = sub.add_parser("sync-thunderbird")
     thunderbird.add_argument("--revert", action="store_true")
     thunderbird.add_argument("--resume", action="store_true",
@@ -5526,6 +5633,10 @@ def main():
             return
         state, summary, _ = sync_thunderbird(
             args.state_dir, args.data_dir, revert=args.revert)
+        print(state)
+        print(summary)
+    elif args.command == "sync-vesktop":
+        state, summary = sync_vesktop(args.state_dir, args.data_dir, revert=args.revert)
         print(state)
         print(summary)
     elif args.command == "watch-thunderbird-exit":

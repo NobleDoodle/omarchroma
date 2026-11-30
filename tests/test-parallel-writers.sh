@@ -31,7 +31,7 @@ cp "$REPO/bin/hyprchroma" "$T/bin/"; cp "$REPO"/lib/hyprchroma-palette "$T/lib/"
 # locked off), so every copy here answers for that whatever this machine runs.
 pre46(){ sed -i "/^omarchy_themes_qt() {\$/,/^}\$/c\\omarchy_themes_qt() { false; }" "$T/bin/hyprchroma"; }
 pre46
-cp "$REPO/share/pear-theme.css.template" "$T/share/"
+cp "$REPO/share/pear-theme.css.template" "$REPO/share/vesktop-theme.css.template" "$T/share/"
 LOG=$ROOT/marks
 mark='printf "%s %s %s\n" "$1" "$2" "$EPOCHREALTIME" >> '"$LOG"
 cat > "$T/lib/stub-writer" <<EOF
@@ -146,7 +146,7 @@ cp "$REPO/bin/hyprchroma" "$T/bin/hyprchroma"; pre46
 # --- the shape -----------------------------------------------------------------
 code(){ sed -e 's/[[:space:]]*#.*//' "$@"; }
 chk "a lane's results are read back only into the names it may set" \
-  "$(code "$REPO/bin/hyprchroma" | grep -c 'icons_state|icons_summary|pear_state|flatpak_state|browsers_state|browsers_summary|thunderbird_state|thunderbird_summary|dark_reader_exit)$')" "1"
+  "$(code "$REPO/bin/hyprchroma" | grep -c 'icons_state|icons_summary|pear_state|flatpak_state|browsers_state|browsers_summary|thunderbird_state|thunderbird_summary|vesktop_state|vesktop_summary|dark_reader_exit)$')" "1"
 chk "Dark Reader's lookup starts before the palette is resolved" \
   "$(awk '/^exec \{dark_reader_info_fd\}< <\(/ { e = NR } /^load_palette$/ { l = NR } END { print (e && l && e == l - 1) ? "yes" : "no" }' "$REPO/bin/hyprchroma")" "yes"
 chk "the watchdog does not hold the sync lock" \

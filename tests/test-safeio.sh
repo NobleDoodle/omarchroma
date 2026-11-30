@@ -142,16 +142,17 @@ chk "every watcher lock is prepared first" \
 # generator writing kdeglobals by pathname and went unnoticed for a release.
 chk "no generator embeds a writer of its own" \
   "$(countcode 'tempfile\.mkstemp\(|os\.replace\(temporary' bin/hyprchroma lib/sync-gtk-theme lib/sync-qt-kde-theme)" "0"
-# Seventeen: fifteen in bin/hyprchroma (nine embedded Python writers, the
+# Eighteen: sixteen in bin/hyprchroma (nine embedded Python writers, the
 # theme hook, a captured palette, the Pear stylesheet, the browsers' palette,
-# the Thunderbird palette, and the last-stale-notify record, and the three
+# the Thunderbird palette, the Vesktop stylesheet, and the last-stale-notify
+# record, and the three
 # writers added for Additional Apps: the saved switch state, the removed-row
 # list, and the restore), one in the GTK generator, a write-files request for
 # both its stylesheets when they change, and one in the Qt/KDE generator, the
 # write-files request carrying the color scheme, the Omarchroma icon theme's
 # index and directory keeper, and kdeglobals.
 chk "every generator write goes through the helper" \
-  "$(countcode 'write-file", "--path"|hyprchroma-state" write-file|HELPER, "write-files"' bin/hyprchroma lib/sync-gtk-theme lib/sync-qt-kde-theme)" "17"
+  "$(countcode 'write-file", "--path"|hyprchroma-state" write-file|HELPER, "write-files"' bin/hyprchroma lib/sync-gtk-theme lib/sync-qt-kde-theme)" "18"
 # Nine: settings on a toggle, status, the Dark Reader theme, the Pear config,
 # the removed-framework list, the restart mode, and the three Additional Apps
 # writes (saved switches, the removed row, and the restore).

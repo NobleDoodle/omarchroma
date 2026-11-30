@@ -245,10 +245,10 @@ STEP
   step "Put your apps' theming and icons back"
   cat <<'STEP'
 Omarchroma changed files in your home folder so apps follow your theme. This
-puts them back: GTK and Qt/KDE settings, every theme's icons (back to its own
-Yaru), the stylesheets in your browser and Thunderbird profiles, Pear
-Desktop's and Dark Reader's colors, and the Flatpak permissions it added.
-Only files in your home folder are touched.
+puts them back: GTK and Qt/KDE settings, every theme's icons (back to its
+own), the stylesheets in your browser and Thunderbird profiles, Omarchroma's
+block in Vesktop's QuickCSS, Pear Desktop's and Dark Reader's colors, and the
+Flatpak permissions it added. Only files in your home folder are touched.
 
   1) As they were before Omarchroma, from the snapshot it took (recommended)
   2) Omarchy's own defaults, ignoring the snapshot
