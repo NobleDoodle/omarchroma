@@ -165,7 +165,8 @@ rm -f "$RUN/hyprchroma-handoff"
 source tests/lib-omarchy.sh
 ( HOME=$H seed_omarchy_theme )
 mkdir -p "$H/.local/state/hyprchroma/icons"
-printf '{"frameworks":{"icons":true}}\n' > "$H/.local/state/hyprchroma/settings.json"
+# Qt/KDE recorded on: it is off by default where Omarchy 4.6 themes Qt itself.
+printf '{"frameworks":{"icons":true,"qtKde":true}}\n' > "$H/.local/state/hyprchroma/settings.json"
 icon_set=reversal; [[ -f /usr/share/icons/Reversal/index.theme ]] || icon_set=yaru
 printf '{"icon_set":"%s"}\n' "$icon_set" > "$H/.local/state/hyprchroma/icons/settings.json"
 # The manager hands every unit the real session bus too; this one gets an

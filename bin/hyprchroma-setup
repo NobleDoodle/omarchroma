@@ -152,6 +152,21 @@ new_work_dir() {
   mkdir -- "$work_dir/build" "$work_dir/out" "$work_dir/sources"
 }
 
+# Omarchy 4.6 themes Qt itself (qtengine), so Qt/KDE is off unless asked for.
+# The same check as omarchy_themes_qt in bin/hyprchroma.
+omarchy_themes_qt() {
+  [[ -e /usr/share/omarchy/bin/omarchy-theme-set-qt ]] ||
+    [[ ${OMARCHY_PATH:-} == /* && -e $OMARCHY_PATH/bin/omarchy-theme-set-qt ]]
+}
+yaru_installed() {
+  [[ -f ${XDG_DATA_HOME:-$HOME/.local/share}/icons/Yaru/index.theme ||
+     -f /usr/share/icons/Yaru/index.theme ]]
+}
+# Without Reversal, Icons uses Yaru where it is installed (Omarchy shipped it
+# until 4.6), else Adwaita, which comes with GTK.
+fallback_set() { if yaru_installed; then echo yaru; else echo adwaita; fi; }
+set_label() { case $1 in yaru) echo Yaru ;; adwaita) echo Adwaita ;; *) echo Reversal ;; esac; }
+
 sandbox_works() {
   [[ -x /usr/bin/bwrap ]] &&
     bwrap --ro-bind / / --unshare-all --new-session --die-with-parent \
@@ -359,21 +374,22 @@ offer_reversal() {
     say "installed from its package, so nothing keeps it up to date. The package"
     say "puts a copy in /usr/share/icons that updates with the rest of your system."
     say "Your copy in ~/.local/share/icons is still used first while it is there."
-  elif [[ $icon_set == yaru ]]; then
-    say "Why this is asked: you chose Yaru, which Omarchy already has, so Icons"
-    say "works without this. Reversal is the other set the panel switches to (r),"
-    say "and the plates behind app covers are drawn in its style. Without it, the"
-    say "panel offers Yaru only."
+  elif [[ $icon_set == yaru || $icon_set == adwaita ]]; then
+    say "Why this is asked: you chose $(set_label "$icon_set"), so Icons works without"
+    say "this. Reversal is the other set the panel switches to (r), and the plates"
+    say "behind app covers are drawn in its style. Without it, the panel offers"
+    say "Yaru and Adwaita only."
   else
-    cat <<'WHY'
+    fallback=$(set_label "$(fallback_set)")
+    cat <<WHY
 Why this is asked: Reversal is the icon pack Omarchroma offers by default. It
 gives all of your icons one clean look, as rounded squares, and once it is
 installed Omarchroma follows your theme exactly, folders and app icons alike.
 
-If you do not install it, Icons uses Yaru, Omarchy's own icons, with its
-folders colored to match your theme; your app icons stay as they are. The
-panel then shows Reversal as not installed, and you can install it from there
-(Icons, then r) if you change your mind.
+If you do not install it, Icons uses $fallback, with its folders colored to
+match your theme; your app icons stay as they are. The panel then shows
+Reversal as not installed, and you can install it from there (Icons, then r)
+if you change your mind.
 WHY
   fi
   tools=$(missing_tools "${REVERSAL_MAKEDEPENDS[@]}")
@@ -434,6 +450,47 @@ if [[ ${1:-} == --reversal ]]; then
   exit 0
 fi
 
+# From the panel's Icons view: Yaru, from the official repositories, then Yaru
+# chosen if it arrived. Omarchy shipped it until 4.6, which removes it.
+if [[ ${1:-} == --yaru ]]; then
+  head2 "Yaru icons"
+  yaru_missing=()
+  for pkg in yaru-icon-theme python-numpy python-pillow; do
+    pacman -Qq "$pkg" &>/dev/null || yaru_missing+=("$pkg")
+  done
+  if (( ${#yaru_missing[@]} == 0 )); then
+    note "Yaru is already installed."
+  else
+    cat <<'WHY'
+Why this is asked: Yaru is Ubuntu's icon set. Omarchy shipped it until 4.6,
+which removes it, so it has to be installed on its own now. Omarchroma traces
+its folders once (python-numpy) so they take your theme's color, and draws
+app icons Yaru lacks with python-pillow.
+
+It comes from the official Arch repositories. sudo asks for your password
+first; pacman then lists each package with its size and asks once more:
+WHY
+    say "  sudo pacman -S --needed ${yaru_missing[*]}"
+    say "Removing it later:  sudo pacman -R yaru-icon-theme"
+    say ""
+    if ask "Install Yaru now"; then
+      run_sudo pacman -S --needed "${yaru_missing[@]}" || note "pacman did not finish; nothing else was changed."
+    else
+      note "Skipped; nothing was downloaded."
+    fi
+  fi
+  if yaru_installed; then
+    if hyprchroma icons set yaru >/dev/null 2>&1; then
+      note "Icons uses Yaru now."
+    else
+      note "Yaru is installed; choose it in the panel: Icons, then y."
+    fi
+  fi
+  say ""
+  read -r -p "Press return to close this window. "
+  exit 0
+fi
+
 # Checked before a single question is asked, not alongside the optional
 # frameworks' dependencies below: jq is what the Dark Reader check right
 # after that question reads its answer with, and python is what every helper
@@ -473,9 +530,9 @@ fi
 printf '%sOmarchroma setup%s\n' "$bold" "$reset"
 cat <<'INTRO'
 Omarchroma installs a user service called Hyprchroma that carries your Omarchy
-theme into apps that do not follow it on their own. GTK and Qt/KDE are always
-on; you choose the rest next. Nothing is downloaded or installed without
-saying what and why, and asking first.
+theme into apps that do not follow it on their own. GTK is always on; you
+choose the rest next. Nothing is downloaded or installed without saying what
+and why, and asking first.
 INTRO
 
 # What changed in this version, read from the checkout's own WHATSNEW.md -- the
@@ -520,7 +577,11 @@ framework_line() {
   done < <(fold -s -w 57 <<<"$2" | sed 's/ *$//')
 }
 framework_line "GTK and GNOME" "Always on: GTK 3/4 and GNOME apps (needs adw-gtk-theme)"
-framework_line "Qt and KDE" "Always on: Qt and KDE apps, their colors and icons"
+if omarchy_themes_qt; then
+  framework_line "Qt and KDE" "Off: Omarchy 4.6+ themes Qt itself; asked for below"
+else
+  framework_line "Qt and KDE" "Always on: Qt and KDE apps, their colors and icons"
+fi
 framework_line "Thunderbird" "Its own window; writes a stylesheet into mail profiles"
 framework_line "Pear Desktop" "YouTube Music app, themed once you install it"
 framework_line "Dark Reader" "Tints web pages via the extension (needs python-plyvel)"
@@ -538,6 +599,7 @@ framework_line "Icons" "Theme-colored icons and folders (needs python-pillow)"
 cat <<'ALL'
 
 Yes switches on every one with something to theme here; no asks one by one.
+Qt and KDE is asked about on its own where Omarchy themes Qt itself.
 Nothing is downloaded or installed yet: each download or install asks first.
 ALL
 all_frameworks=no
@@ -545,6 +607,26 @@ if ask "Enable every framework"; then all_frameworks=yes; fi
 # One at a time, each section explains itself; all at once, a summary follows.
 explain() { if [[ $all_frameworks == yes ]]; then cat >/dev/null; else cat; fi; }
 section() { [[ $all_frameworks == yes ]] || head2 "$@"; }
+
+# Omarchy 4.6 themes Qt apps itself, through qtengine, and Qt/KDE here would
+# write kdeglobals beside it: off unless asked for, even with every framework
+# switched on. The default follows what is recorded, as the restart question's
+# does. Before 4.6 it is always on and not asked about.
+want_qt=yes
+if omarchy_themes_qt; then
+  head2 "Qt and KDE"
+  cat <<'QT'
+Omarchy 4.6 colors Qt apps itself, through qtengine. Hyprchroma can also
+write KDE's own color scheme and icon setting (kdeglobals), which KDE apps
+such as Dolphin and Kate read on top of that. Most people do not need both,
+so it is off unless you say so. The panel can switch it on or off later.
+QT
+  qt_recorded=$(jq -r '.frameworks.qtKde // "unset"' "${XDG_STATE_HOME:-$HOME/.local/state}/hyprchroma/settings.json" 2>/dev/null || echo unset)
+  qt_default=no
+  [[ $qt_recorded == true ]] && { qt_default=yes; note "It is on now."; }
+  want_qt=no
+  if ask "Include Qt and KDE" "$qt_default"; then want_qt=yes; fi
+fi
 
 section "Additional Apps"
 explain <<'TB'
@@ -632,14 +714,15 @@ fi
 # --- icons ------------------------------------------------------------------
 section "Icons"
 explain <<'ICONS'
-Hyprchroma can give every Omarchy theme a matching icon set, Reversal or Yaru,
-in the color nearest the theme's accent. Folders take their color from the
+Hyprchroma can give every Omarchy theme a matching icon set, Reversal, Yaru or
+Adwaita, in the color nearest the theme's accent. Folders take their color from the
 theme -- its sidebar highlight, its accent or its window border, your choice
 in the panel -- and change with it. App icons Reversal does not have can be
 put on its rounded plate, so the app menu matches.
 
-It points each theme at an icon theme of its own, so it is off unless you say
-so. Switching it off puts every theme's own icon setting back.
+It points each theme at an icon theme of its own, and Qt apps too where
+Omarchy themes them (qtengine), so it is off unless you say so. Switching it
+off puts every theme's own icon setting back, and Qt's.
 ICONS
 settings_dir="${XDG_STATE_HOME:-$HOME/.local/state}/hyprchroma"
 if [[ $all_frameworks == no && $(jq -r '.frameworks.icons // false' "$settings_dir/settings.json" 2>/dev/null) == true ]]; then
@@ -647,7 +730,7 @@ if [[ $all_frameworks == no && $(jq -r '.frameworks.icons // false' "$settings_d
 fi
 want_icons=no
 icon_set=$(jq -r '.icon_set // "reversal"' "$settings_dir/icons/settings.json" 2>/dev/null || echo reversal)
-[[ $icon_set == yaru ]] || icon_set=reversal
+[[ $icon_set == yaru || $icon_set == adwaita ]] || icon_set=reversal
 if [[ $all_frameworks == yes ]] || ask "Include icons"; then
   want_icons=yes
   # All at once keeps the recorded set (Reversal the first time); the panel
@@ -655,11 +738,17 @@ if [[ $all_frameworks == yes ]] || ask "Include icons"; then
   if [[ $all_frameworks == no ]]; then
     say ""
     say "  1) Reversal  colorful rounded icons, with covers for apps it lacks"
-    say "  2) Yaru      Ubuntu's icons, already part of Omarchy; every app keeps its own"
-    default_choice=1; [[ $icon_set == yaru ]] && default_choice=2
+    if yaru_installed; then
+      say "  2) Yaru      Ubuntu's icons; every app keeps its own"
+    else
+      say "  2) Yaru      Ubuntu's icons, from the official repositories; every app keeps its own"
+    fi
+    say "  3) Adwaita   GNOME's icons, already here with GTK; every app keeps its own"
+    default_choice=1; [[ $icon_set == yaru ]] && default_choice=2; [[ $icon_set == adwaita ]] && default_choice=3
     read -r -p "Icon set [$default_choice]: " set_choice
     case ${set_choice:-$default_choice} in
       2) icon_set=yaru ;;
+      3) icon_set=adwaita ;;
       *) icon_set=reversal ;;
     esac
   fi
@@ -669,12 +758,13 @@ if [[ $all_frameworks == yes ]]; then
   say ""
   say "Switching on:"
   say "  Thunderbird, Pear Desktop (YouTube Music), Dark Reader"
+  [[ $want_qt == yes ]] && omarchy_themes_qt && say "  Qt and KDE"
   [[ $want_flatpak == yes ]] && say "  Flatpak apps"
   [[ $want_browsers == yes ]] && say "  Additional browsers: $found_browsers"
-  if [[ $icon_set == yaru ]]; then
-    say "  Icons, with Yaru (the panel switches sets: r / y)"
+  if [[ $icon_set == yaru || $icon_set == adwaita ]]; then
+    say "  Icons, with $(set_label "$icon_set") (the panel switches sets: r / y / d)"
   else
-    say "  Icons, with Reversal if you install it below, otherwise Yaru"
+    say "  Icons, with Reversal if you install it below, otherwise $(set_label "$(fallback_set)")"
   fi
   [[ $has_flatpak == yes ]] || note "No Flatpak here, so Flatpak apps stays off."
   [[ -n $found_browsers ]] || note "No additional browser found, so Additional browsers stays off."
@@ -705,13 +795,13 @@ if ask "Show the restart list after each theme change" "$restart_default"; then
 fi
 
 # --- Reversal ---------------------------------------------------------------
-# Ahead of the dependency check: without Reversal, Icons uses Yaru, and Yaru
-# has packages of its own to check for.
+# Ahead of the dependency check: without Reversal, Icons uses Yaru or Adwaita,
+# and Yaru has packages of its own to check for.
 if [[ $want_icons == yes ]]; then
   offer_reversal
   if [[ $icon_set == reversal ]] && ! reversal_installed; then
-    icon_set=yaru
-    note "Icons uses Yaru, with folders in your theme's colors. Reversal can be"
+    icon_set=$(fallback_set)
+    note "Icons uses $(set_label "$icon_set"), with folders in your theme's colors. Reversal can be"
     note "installed later from the panel: Icons, then r."
   fi
 fi
@@ -737,7 +827,7 @@ if [[ $want_icons == yes ]]; then
     }
     pacman -Qq yaru-icon-theme &>/dev/null || {
       missing+=(yaru-icon-theme)
-      explain+=("yaru-icon-theme  The Yaru icon set. Omarchy ships it, but it is not installed here.")
+      explain+=("yaru-icon-theme  The Yaru icon set. Omarchy shipped it until 4.6; it is not installed here.")
     }
   fi
 fi
@@ -871,6 +961,12 @@ if [[ $want_thunderbird == no && $want_pear == no ]]; then
     note "Could not hide Additional Apps; Settings can do it."
 fi
 [[ $want_dark == yes ]] || hyprchroma framework remove dark-reader
+# Recorded either way where it was asked, so an earlier install's default (on)
+# does not outlive the answer. Switching it off puts kdeglobals back.
+if omarchy_themes_qt; then
+  hyprchroma --target=qt-kde --set-enabled="$( [[ $want_qt == yes ]] && echo true || echo false )" --quiet ||
+    note "Could not save the Qt and KDE choice; the panel can: its Qt and KDE row."
+fi
 # Opt-in, so a yes has to switch it on rather than just leave it listed --
 # which "framework restore" does.
 if [[ $want_flatpak == yes ]]; then

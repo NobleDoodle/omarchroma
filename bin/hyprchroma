@@ -511,7 +511,7 @@ PY
         (( icons_on )) || { echo "Hyprchroma: icons are switched off" >&2; exit 1; }
         exec "$HYPRCHROMA_SELF" --target=icons --force --quiet ;;
       *)
-        echo "Usage: hyprchroma icons (status | folders [background|accent|border|yaru|next] | set reversal|yaru | covers on|off | apply)" >&2
+        echo "Usage: hyprchroma icons (status | folders [background|accent|border|yaru|next] | set reversal|yaru|adwaita | covers on|off | apply)" >&2
         exit 2 ;;
     esac
     ;;
@@ -553,7 +553,7 @@ Usage: hyprchroma [--target=gtk|qt-kde|dark-reader|pear|flatpak|browsers|thunder
        hyprchroma daemon           watch for changes and keep everything in step
        hyprchroma install-hooks    place the Omarchy theme and font hooks
        hyprchroma framework (list|remove <target>|restore <target>)
-       hyprchroma icons (status|folders [mode|next]|set reversal|yaru|covers on|off|apply)
+       hyprchroma icons (status|folders [mode|next]|set reversal|yaru|adwaita|covers on|off|apply)
        hyprchroma palette [--all|--capture|--template|--source]
        hyprchroma stale-apps       list apps still showing the old theme, and their windows
        hyprchroma restart-stale [--notify]   close and relaunch every one of them
@@ -726,6 +726,18 @@ read_framework_switches() {
   FRAMEWORKS_READ=1
 }
 
+# Omarchy 4.6 themes Qt itself: it makes qtengine the Qt platform theme and
+# writes qtengine's colors from each theme (omarchy-theme-set-qt), which leaves
+# kdeglobals -- what Qt/KDE here writes -- out of Qt apps' palette. Known by
+# that helper being there rather than by a version number, which reads "dev"
+# or names omarchy-dev on the dev and edge channels. Looked for where
+# Omarchy's own commands are, and under OMARCHY_PATH, as the stale-app check
+# does: it only decides a default, never what runs.
+omarchy_themes_qt() {
+  [[ -e /usr/share/omarchy/bin/omarchy-theme-set-qt ]] ||
+    [[ ${OMARCHY_PATH:-} == /* && -e $OMARCHY_PATH/bin/omarchy-theme-set-qt ]]
+}
+
 target_enabled() {
   local key default=true
   key=$(target_key "$1") || return 1
@@ -735,6 +747,8 @@ target_enabled() {
   # into profiles. So is Icons: it points every Omarchy theme at another icon
   # theme. Only a recorded true turns any of these on.
   [[ $key == flatpak || $key == browsers || $key == thunderbird || $key == icons ]] && default=false
+  # Qt/KDE is off unless switched on where Omarchy themes Qt itself (4.6+).
+  [[ $key == qtKde ]] && omarchy_themes_qt && default=false
   if (( ${FRAMEWORKS_READ:-0} )); then
     [[ ${FRAMEWORK_SWITCH[$key]:-$default} == "true" ]]
     return
@@ -765,7 +779,9 @@ restart_mode() {
 if [[ -n $set_enabled ]]; then
   [[ $target != "all" ]] || fail "--set-enabled requires a specific --target"
   settings_key=$(target_key "$target") || fail "unknown target: $target"
-  /usr/bin/python3 -I - "$HYPRCHROMA_LIB/hyprchroma-state" "$SETTINGS_FILE" "$settings_key" "$set_enabled" <<'PY'
+  qt_default=true
+  omarchy_themes_qt && qt_default=false
+  /usr/bin/python3 -I - "$HYPRCHROMA_LIB/hyprchroma-state" "$SETTINGS_FILE" "$settings_key" "$set_enabled" "$qt_default" <<'PY'
 import sys; HELPER = sys.argv.pop(1)  # this installation's own helper, handed over by the shell
 import json
 import os
@@ -794,8 +810,10 @@ key = sys.argv[2]
 enabled = sys.argv[3] == "true"
 settings = json.loads(path.read_text()) if path.exists() else {}
 frameworks = settings.setdefault("frameworks", {})
-for name in ("gtk", "qtKde", "darkReader", "pear"):
+for name in ("gtk", "darkReader", "pear"):
     frameworks.setdefault(name, True)
+# Off by default where Omarchy themes Qt itself: see omarchy_themes_qt.
+frameworks.setdefault("qtKde", sys.argv[4] == "true")
 # Opt-in, unlike the rest: see target_enabled.
 frameworks.setdefault("flatpak", False)
 frameworks.setdefault("browsers", False)
@@ -1580,7 +1598,11 @@ if [[ $fingerprint != "$previous_fingerprint" || $outputs_before != "$(theme_out
   theme_changed=1
 fi
 
-/usr/bin/python3 -I - "$HYPRCHROMA_LIB/hyprchroma-state" "$STATUS_FILE" "$theme_name" "$fingerprint" "$pear_state" "$target" "$dark_reader_exit" "$qt_kde_deferred" "$flatpak_state" "$browsers_state" "$thunderbird_state" "$theme_changed" "$icons_state" "$icons_apps_signature" <<'PY'
+# Qt/KDE's status says disabled when it is switched off -- the default on
+# Omarchy 4.6 -- rather than synchronized for a sync that never ran it.
+qt_kde_status=$qt_kde_deferred
+target_enabled qt-kde || qt_kde_status=disabled
+/usr/bin/python3 -I - "$HYPRCHROMA_LIB/hyprchroma-state" "$STATUS_FILE" "$theme_name" "$fingerprint" "$pear_state" "$target" "$dark_reader_exit" "$qt_kde_status" "$flatpak_state" "$browsers_state" "$thunderbird_state" "$theme_changed" "$icons_state" "$icons_apps_signature" <<'PY'
 import sys; HELPER = sys.argv.pop(1)  # this installation's own helper, handed over by the shell
 import json
 import os
@@ -1623,7 +1645,7 @@ if target in {"all", "gtk"}:
 if target in {"all", "qt-kde"}:
     # "deferred" keeps the next run from short-circuiting, so the palette lands
     # as soon as whatever was holding kdeglobals open has exited.
-    state["qtKde"] = "deferred" if qt_kde_deferred == "1" else "synchronized"
+    state["qtKde"] = {"1": "deferred", "disabled": "disabled"}.get(qt_kde_deferred, "synchronized")
 if target in {"all", "pear"}:
     state["pearDesktop"] = pear_state
 if target in {"all", "flatpak"}:

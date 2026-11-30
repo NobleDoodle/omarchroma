@@ -54,6 +54,10 @@ st.subprocess = types.SimpleNamespace(
     run=run, Popen=lambda command, **k: spawned.append(command[-1]), DEVNULL=None, PIPE=None)
 st.kde_color_client_pids = lambda: []
 st.stale_open_windows = lambda since=None: {}
+# Omarchy from before 4.6, where Qt/KDE is on unless switched off, whatever
+# this machine runs; 4.6 is taken up on its own below.
+omarchy46 = [False]
+st.omarchy_themes_qt = lambda: omarchy46[0]
 
 memory = {}
 def event():
@@ -93,6 +97,18 @@ chk("a sync that failed is compared again at the next event, not remembered as d
 event()
 chk("with Qt/KDE off, pins are left alone", (event(), calls[:1]), (True, ["refresh"]))
 (S / "settings.json").write_text(json.dumps({"frameworks": {}}))
+event()
+# Omarchy 4.6 themes Qt itself: with nothing recorded Qt/KDE is off there,
+# and only a recorded true turns it on.
+omarchy46[0] = True
+chk("on Omarchy 4.6, with nothing recorded, Qt/KDE is off and pins are left alone",
+    (st.framework_enabled({}, "qtKde"), event(), calls[:1]), (False, True, ["refresh"]))
+chk("...a recorded true turns it on, a recorded false or anything else does not",
+    [st.framework_enabled({"qtKde": v}, "qtKde") for v in (True, False, "true", 1)], [True, False, False, False])
+chk("...and the other frameworks keep their own defaults",
+    (st.framework_enabled({}, "gtk"), st.framework_enabled({}, "darkReader"), st.framework_enabled({}, "flatpak")),
+    (True, True, False))
+omarchy46[0] = False
 event()
 
 # -- a sync holding the lock: retried, never dropped --------------------------

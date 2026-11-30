@@ -255,6 +255,123 @@ chk("the theme and its link are gone",
 chk("generated folders and covers are gone", (H / ".local/share/hyprchroma/icons").exists(), False)
 chk("Reversal itself is left installed", (SHARE / "icons/Reversal/index.theme").is_file(), True)
 
+# -- Adwaita: one variant for light and dark, its folders in the theme's color --
+# Adwaita's folder artwork: the front, back, the gradient rim and its two
+# light stops, and a place that shares a folder blue without being a folder.
+ADW = SHARE / "icons/Adwaita"
+(ADW / "scalable/places").mkdir(parents=True)
+(ADW / "scalable/devices").mkdir(parents=True)
+(ADW / "index.theme").write_text("[Icon Theme]\nName=Adwaita\n")
+ADW_FOLDER = ('<svg xmlns="http://www.w3.org/2000/svg"><linearGradient id="a"><stop stop-color="#62a0ea"/>'
+              '<stop stop-color="#afd4ff"/><stop stop-color="#c0d5ea"/></linearGradient>'
+              '<path fill="#438de6"/><path fill="url(#a)"/><path fill="#a4caee"/></svg>')
+(ADW / "scalable/places/folder.svg").write_text(ADW_FOLDER)
+(ADW / "scalable/places/folder-music.svg").write_text(ADW_FOLDER.replace("</svg>", '<path fill="#438de6" d="M1"/></svg>'))
+(ADW / "scalable/places/user-home.svg").write_text(ADW_FOLDER)
+(ADW / "scalable/places/network-workgroup.svg").write_text('<svg><path fill="#62a0ea"/><path fill="#1a5fb4"/></svg>')
+(ADW / "scalable/places/user-trash.svg").write_text('<svg><path fill="#deddda"/></svg>')
+(ADW / "scalable/devices/computer.svg").write_text("<svg/>")
+chk("Adwaita counts as installed once it is there", ic.set_installed("adwaita"), True)
+chk("Adwaita has one theme for light and dark, whatever the accent",
+    (ic.base_theme_for("tokyo-night", "adwaita"), ic.base_theme_for("latte", "adwaita")), ("Adwaita", "Adwaita"))
+roles = ic.relative_roles("#7aa2f7", ic.ADWAITA_ROLES)
+chk("Adwaita's front is the theme color exactly, its back darker in the same hue",
+    (roles["face"], ic.oklch(roles["tab"])[0] < ic.oklch(roles["face"])[0],
+     abs(ic.oklch(roles["tab"])[2] - ic.oklch(roles["face"])[2]) < 15), ("#7aa2f7", True, True))
+chk("Adwaita's own blue round-trips to Adwaita's own artwork",
+    ic.relative_roles("#a4caee", ic.ADWAITA_ROLES), ic.ADWAITA_ROLES)
+vivid = ic.relative_roles("#ff6362", ic.ADWAITA_ROLES)
+chk("a vivid face does not push Adwaita's back to a flat primary",
+    (ic.oklch(vivid["tab"])[1] - ic.oklch("#ff6362")[1] < 0.03, vivid["tab"] not in ("#ff0000", "#fe0000")), (True, True))
+chk("Yaru's steps are unchanged by that: none is more saturated than its face",
+    all(ic.oklch(v)[1] <= ic.oklch(ic.ROLES["face"])[1] for v in ic.ROLES.values()), True)
+
+(current / "theme.name").write_text("tokyo-night\n")
+(current / "theme/colors.toml").write_text((stock / "tokyo-night/colors.toml").read_text())
+chk("Adwaita can be chosen", cli("set", "adwaita").returncode, 0)
+cli("folders", "accent")
+run = cli("apply")
+chk("an Adwaita apply succeeds", (run.returncode, run.stderr.strip()), (0, ""))
+chk("...and inherits Adwaita", "Inherits=Adwaita,hicolor" in index.read_text(), True)
+adw_folder = (places / "folder.svg").read_text()
+chk("Adwaita's folders take the accent as their front",
+    ('fill="#7aa2f7"' in adw_folder, any(h in adw_folder for h in ic.ADWAITA_ROLES.values())), (True, False))
+chk("its user folders follow too, and keep their emblem's shape",
+    ((places / "folder-music.svg").is_file(), (places / "user-home.svg").is_file(),
+     'd="M1"' in (places / "folder-music.svg").read_text()), (True, True, True))
+chk("a place that only shares a folder blue is left as Adwaita draws it",
+    ((places / "network-workgroup.svg").exists(), (places / "user-trash.svg").exists()), (False, False))
+status = json.loads((H / ".local/state/hyprchroma/icons/status.json").read_text())
+chk("the status names Adwaita, installed, beside the other sets",
+    (status["icon_set"], status["base"], status["sets"]["adwaita"]), ("adwaita", "Adwaita", {"label": "Adwaita", "installed": True}))
+adw_apps = H / ".icons/Omarchroma-Icons/apps"
+generation = next(adw_apps.iterdir())
+firefox = generation / "firefox.svg"
+chk("Adwaita has no app icons, so an app keeps its own, not Reversal's",
+    firefox.is_symlink() and firefox.resolve() == (SHARE / "icons/Reversal/apps/scalable/firefox.svg").resolve(), False)
+chk("...and no app is put on Reversal's plate", json.loads((H / ".local/state/hyprchroma/icons/last-apply.json").read_text())["plate"], 0)
+for mode in ("background", "border"):
+    cli("folders", mode)
+    want = ic.sidebar_highlight("tokyo-night") if mode == "background" else ic.border_color("tokyo-night")
+    chk(f"the {mode} folder color reaches Adwaita's front", f'fill="{want}"' in (places / "folder.svg").read_text(), True)
+chk("switching off puts everything back with Adwaita too", (cli("revert").returncode, (H / ".icons/Omarchroma-Icons").exists()), (0, False))
+chk("...and leaves Adwaita installed", (ADW / "index.theme").is_file(), True)
+
+# -- Qt: qtengine names the icon theme in its own config -----------------------
+# Omarchy 4.6 sets it to Adwaita at every theme change, before its hooks; an
+# apply points it back here. qtengine reloads icons only when that name
+# changes, so a change Qt apps must see moves it to the theme's second name.
+chk("without a qtengine config, none is made", (cli("apply").returncode, (H / ".config/qtengine").exists()), (0, False))
+cli("revert")
+dotfiles = H / "dotfiles/qtengine"
+dotfiles.mkdir(parents=True)
+(dotfiles / "config.json").write_text(json.dumps(
+    {"theme": {"colorScheme": "~/x.colors", "iconTheme": "Adwaita", "style": "Fusion"}, "misc": {"singleClickActivate": False}}, indent=2) + "\n")
+qconf = H / ".config/qtengine/config.json"
+qconf.parent.mkdir(parents=True)
+qconf.symlink_to(dotfiles / "config.json")
+def qt_icon():
+    return json.loads(qconf.read_text())["theme"].get("iconTheme")
+cli("apply")
+chk("an apply points qtengine at the theme", qt_icon(), "Omarchroma-Icons")
+chk("...writing through a dotfile manager's link, and nothing else in the file",
+    (qconf.is_symlink(), json.loads(qconf.read_text())["theme"]["style"], json.loads(qconf.read_text())["misc"]),
+    (True, "Fusion", {"singleClickActivate": False}))
+alt = H / ".local/share/icons/Omarchroma-Icons-Alt"
+chk("the theme's second name is there for Qt, outside what the app menu scans",
+    (os.readlink(alt), (H / ".icons/Omarchroma-Icons-Alt").exists()), ("../../../.icons/Omarchroma-Icons", False))
+cli("apply")
+chk("an apply that changed nothing leaves the name alone", qt_icon(), "Omarchroma-Icons")
+cli("folders", "background")
+chk("a folder color change moves Qt to the other name, so Qt apps reload", qt_icon(), "Omarchroma-Icons-Alt")
+cli("folders", "accent")
+chk("...and the next one back again", qt_icon(), "Omarchroma-Icons")
+data = json.loads(qconf.read_text()); data["theme"]["iconTheme"] = "Adwaita"
+(dotfiles / "config.json").write_text(json.dumps(data, indent=2))
+cli("apply")
+chk("Omarchy's reset at a theme change is pointed back by the apply after it", qt_icon(), "Omarchroma-Icons")
+cli("revert")
+chk("switching off puts back what qtengine named first", qt_icon(), "Adwaita")
+chk("...takes the second name away", os.path.lexists(alt), False)
+chk("...and leaves the link and the rest of the file as they were",
+    (qconf.is_symlink(), json.loads(qconf.read_text())["theme"]["style"]), (True, "Fusion"))
+(dotfiles / "config.json").write_text('{"theme": {"style": "Fusion"}}\n')
+cli("apply")
+chk("a config naming no icon theme is pointed here", qt_icon(), "Omarchroma-Icons")
+cli("revert")
+chk("...and gets none back", "iconTheme" in json.loads(qconf.read_text())["theme"], False)
+for label, text in (("not JSON", "{oops"), ("a theme that is not an object", '{"theme": "Adwaita"}')):
+    (dotfiles / "config.json").write_text(text)
+    run = cli("apply")
+    chk(f"a qtengine config that is {label} is left alone", (run.returncode, (dotfiles / "config.json").read_text()), (0, text))
+cli("revert")
+(dotfiles / "config.json").write_text('{"theme": {"iconTheme": "Omarchroma-Icons-Alt"}}\n')
+backup = H / ".local/state/hyprchroma/icons/icons-theme-backup"
+backup.mkdir(parents=True, exist_ok=True)
+(backup / "manifest.json").write_text('{"qtengine": "../../etc/x\\nInherits=evil"}')
+cli("revert")
+chk("a planted record is not put back: Omarchy's Adwaita is", qt_icon(), "Adwaita")
+
 E
 
 # --- end to end: switching the framework on and off through hyprchroma --------
@@ -301,32 +418,46 @@ chk "setup offers Reversal whichever set is picked, unless its AUR package is th
   "$(grep -A1 '^if \[\[ $want_icons == yes \]\]; then$' "$U" | grep -c '^  offer_reversal$'),$(sed -n '/^offer_reversal()/,/^}$/p' "$U" | grep -c 'if pacman -Qq "$REVERSAL_AUR"')" "1,1"
 chk "...ahead of the dependency check, which then sees the set really used" \
   "$(awk '/^  offer_reversal$/{a=NR} /^head2 "Dependencies"/{b=NR} END{print (a && b && a < b) ? "first" : "after"}' "$U")" "first"
-chk "without Reversal, Icons uses Yaru" \
-  "$(grep -A3 '^  offer_reversal$' "$U" | grep -c 'icon_set=yaru')" "1"
+chk "without Reversal, Icons uses Yaru where it is installed, else Adwaita" \
+  "$(grep -A3 '^  offer_reversal$' "$U" | grep -c 'icon_set=$(fallback_set)'),$(sed -n '/^fallback_set()/p' "$U" | grep -c 'if yaru_installed; then echo yaru; else echo adwaita; fi')" "1,1"
 chk "the why comes before the question" \
   "$(sed -n '/^offer_reversal()/,/^}$/p' "$U" | awk '/Why this is asked/{w=NR} /ask "Download and install Reversal/{q=NR} END{print (w && q && w < q) ? "first" : "after"}')" "first"
 chk "the panel can run the offer on its own" \
   "$(grep -c '^if \[\[ ${1:-} == --reversal \]\]; then$' "$U"),$(grep -c '"presentation", root.setupScript, "--reversal" ]' "$REPO/Panel.qml")" "1,1"
 chk "r, with Reversal not installed, offers the install" \
   "$(sed -n '/function setIconSet(name)/,/^  }/p' "$REPO/Panel.qml" | grep -c 'root.installReversal()')" "1"
+chk "y, with Yaru not installed (Omarchy 4.6 removes it), offers its install the same way" \
+  "$(sed -n '/function setIconSet(name)/,/^  }/p' "$REPO/Panel.qml" | grep -c 'root.installYaru()'),$(grep -c '"presentation", root.setupScript, "--yaru" ]' "$REPO/Panel.qml"),$(grep -c '^if \[\[ ${1:-} == --yaru \]\]; then$' "$U")" "1,1,1"
+chk "d chooses Adwaita, which the set selector and the Icons row both name" \
+  "$(grep -c 'if (key === "d") { root.setIconSet("adwaita"); return }' "$REPO/Panel.qml"),$(grep -c '{ value: "adwaita", label: "Adwaita"' "$REPO/Panel.qml"),$(grep -c 'iconSetLabels: ({ reversal: "Reversal", yaru: "Yaru", adwaita: "Adwaita" })' "$REPO/Panel.qml")" "1,1,1"
+chk "--yaru installs only Yaru and what it needs, from the official repositories" \
+  "$(sed -n '/^if \[\[ ${1:-} == --yaru \]\]; then$/,/^fi$/p' "$U" | grep -c 'for pkg in yaru-icon-theme python-numpy python-pillow; do'),$(sed -n '/^if \[\[ ${1:-} == --yaru \]\]; then$/,/^fi$/p' "$U" | grep -cE 'makepkg|in_sandbox|git ')" "1,0"
 
-# A run, all at once, declining Reversal: the why, then Yaru. Reversal and its
-# package are made absent, so this machine's own icons do not decide it.
+# A run, all at once, declining Reversal: the why, then Yaru where it is
+# installed and Adwaita where it is not (Omarchy 4.6 removed Yaru). Reversal,
+# its package and Yaru are made absent or present, so this machine's own icons
+# do not decide it; Omarchy is taken to be from before 4.6, so Qt and KDE asks
+# nothing.
 probe=$(mktemp -d)
 mkdir -p "$probe/bin" && cp -r "$REPO/lib" "$REPO/WHATSNEW.md" "$probe/"
-sed -e 's|pacman -Qq "$REVERSAL_AUR"|false|g' -e 's|-f /usr/share/icons/Reversal/index.theme|-f /nonexistent|' \
-  "$U" > "$probe/bin/hyprchroma-setup"; chmod +x "$probe/bin/hyprchroma-setup"
-out=$( ( unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_CACHE_HOME DBUS_SESSION_BUS_ADDRESS
-         export HOME=$probe/home; mkdir -p "$HOME"
-         printf '\ny\nn\nn\nn\nn\nn\nn\nn\nn\n' | timeout 30 "$probe/bin/hyprchroma-setup" 2>&1 ) | sed 's/\x1b\[[0-9;]*m//g')
-chk "it says why Reversal is offered, as the default pack" \
-  "$(grep -c 'Reversal is the icon pack Omarchroma offers by default' <<<"$out")" "1"
-chk "and what skipping it means" \
-  "$(grep -c 'If you do not install it, Icons uses Yaru' <<<"$out")" "1"
-chk "declining it switches Icons to Yaru" \
-  "$(grep -c "Icons uses Yaru, with folders in your theme's colors" <<<"$out")" "1"
-chk "declining downloads nothing" \
-  "$(sed -n '/^Reversal icons$/,/Icons uses Yaru, with folders/p' <<<"$out" | grep -c 'Skipped; nothing was downloaded.')" "1"
+for has_yaru in true false; do
+  sed -e 's|pacman -Qq "$REVERSAL_AUR"|false|g' -e 's|-f /usr/share/icons/Reversal/index.theme|-f /nonexistent|' \
+      -e "/^yaru_installed() {\$/,/^}\$/c\\yaru_installed() { $has_yaru; }" \
+      -e "/^omarchy_themes_qt() {\$/,/^}\$/c\\omarchy_themes_qt() { false; }" \
+    "$U" > "$probe/bin/hyprchroma-setup"; chmod +x "$probe/bin/hyprchroma-setup"
+  out=$( ( unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_CACHE_HOME DBUS_SESSION_BUS_ADDRESS
+           export HOME=$probe/home; mkdir -p "$HOME"
+           printf '\ny\nn\nn\nn\nn\nn\nn\nn\nn\n' | timeout 30 "$probe/bin/hyprchroma-setup" 2>&1 ) | sed 's/\x1b\[[0-9;]*m//g')
+  set=Adwaita; [[ $has_yaru == true ]] && set=Yaru
+  chk "it says why Reversal is offered, as the default pack ($set)" \
+    "$(grep -c 'Reversal is the icon pack Omarchroma offers by default' <<<"$out")" "1"
+  chk "and what skipping it means: $set" \
+    "$(grep -c "If you do not install it, Icons uses $set, with its folders colored to" <<<"$out")" "1"
+  chk "declining it switches Icons to $set" \
+    "$(grep -c "Icons uses $set, with folders in your theme's colors" <<<"$out")" "1"
+  chk "declining downloads nothing ($set)" \
+    "$(sed -n "/^Reversal icons\$/,/Icons uses $set, with folders/p" <<<"$out" | grep -c 'Skipped; nothing was downloaded.')" "1"
+done
 out=$( ( unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_CACHE_HOME DBUS_SESSION_BUS_ADDRESS
          export HOME=$probe/home
          printf 'n\n\n' | timeout 30 "$probe/bin/hyprchroma-setup" --reversal 2>&1 ) | sed 's/\x1b\[[0-9;]*m//g')

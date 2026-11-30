@@ -7,6 +7,16 @@ REPO=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 cd -- "$REPO" || exit 1
 chk(){ [[ $2 == "$3" ]] && echo "  PASS $1" || echo "  FAIL $1: got [$2] want [$3]"; }
 S=bin/hyprchroma-setup
+# The runs below answer questions by line, and Omarchy 4.6 adds one (Qt and
+# KDE). They run a copy that answers for Omarchy before 4.6 whatever this
+# machine has; the 4.6 runs further down use a copy that answers the other way.
+# In bin/, beside the real script, so it finds lib/ and WHATSNEW.md.
+as_omarchy(){ # <true|false> -> a runnable copy of setup in bin/
+  local copy; copy=$(mktemp -p bin ".omarchy-$1-probe.XXXXXX")
+  sed "/^omarchy_themes_qt() {\$/,/^}\$/c\\omarchy_themes_qt() { $1; }" $S > "$copy"
+  chmod +x "$copy"; echo "$copy"
+}
+RUN=$(as_omarchy false)
 
 chk "the setup script ships and is executable" "$([ -x $S ] && echo yes || echo no)" "yes"
 chk "it parses" "$(bash -n $S 2>&1 && echo ok)" "ok"
@@ -42,7 +52,7 @@ chk "declining exits non-zero rather than continuing" \
 # unmodified script never reaches this section at all on the machine running
 # it -- confirmed against $S itself rather than a probe.
 chk "the real script finds nothing missing on this machine" \
-  "$(printf '\nn\nn\nn\nno\n' | timeout 30 ./$S 2>&1 | grep -c 'Before anything else')" "0"
+  "$(printf '\nn\nn\nn\nno\n' | timeout 30 ./$RUN 2>&1 | grep -c 'Before anything else')" "0"
 
 # --- sudo's own credential cache is kept warm, not left to expire cold ----
 # A live session on this exact hardware showed a cold prompt -- one that
@@ -64,14 +74,14 @@ chk "the keep-alive loop actually starts" \
 chk "a second sudo call does not start a second loop" \
   "$(grep -c 'still the same loop: yes' <<<"$keepalive_out")" "1"
 chk "every pacman -S goes through it" \
-  "$(grep -c '^ *run_sudo pacman -S --needed' $S)" "3"
+  "$(grep -c '^ *run_sudo pacman -S --needed' $S)" "4"
 chk "and the build warms the credential explicitly, in case neither did" \
   "$(grep -c '^run_sudo -v' $S)" "1"
 chk "the keep-alive is torn down on exit alongside the build directory" \
   "$(grep -c 'kill .\$keepalive_pid. 2>/dev/null' $S)" "1"
 
 # --- nothing is built without the consent we had before --------------------
-out=$(printf '\nn\nn\nn\nno\n' | timeout 30 ./$S 2>&1)
+out=$(printf '\nn\nn\nn\nno\n' | timeout 30 ./$RUN 2>&1)
 chk "it asks for the exact acknowledgement" "$(grep -c 'Type "I understand" to continue' <<<"$out")" "1"
 chk "a wrong answer cancels" "$(grep -c 'Setup cancelled; nothing was changed' <<<"$out")" "1"
 # The consent text used to open straight into "built from source and
@@ -124,7 +134,7 @@ chk "declining is the default" "$(grep -c '\[y/N\]' $S)" "1"
 
 # --- dependencies are scanned, explained, and optional --------------------
 probe=$(mktemp); trap 'rm -f "$probe"' EXIT
-sed 's/adw-gtk-theme/definitely-not-a-package/g; s/python-plyvel/also-not-a-package/g' $S > "$probe"
+sed 's/adw-gtk-theme/definitely-not-a-package/g; s/python-plyvel/also-not-a-package/g' $RUN > "$probe"
 chmod +x "$probe"
 # n Thunderbird, n Pear, y Dark Reader. The next n declines whatever follows
 # (Flatpak, when it is installed here) so the Dark Reader dependency is the
@@ -160,7 +170,7 @@ chk "the check happens right where the question is answered, not after the build
 # browser happens to be this machine's actual default.
 dr_home=$(mktemp -d); trap 'rm -rf "$dr_home"' EXIT
 dr_out=$(export HOME="$dr_home"
-         printf '\nn\nn\nn\ny\nno\n' | timeout 30 "./$S" 2>&1)
+         printf '\nn\nn\nn\ny\nno\n' | timeout 30 "./$RUN" 2>&1)
 chk "the store links appear live, at the point Dark Reader is chosen" \
   "$(grep -c 'Chrome Web Store' <<<"$dr_out")" "1"
 chk "before the build even starts" \
@@ -179,7 +189,7 @@ chk "setup runs one full, forced sync after the last choice is applied" \
 # offered. The probe sits in the checkout so it finds lib/ and WHATSNEW.md.
 all_home=$(mktemp -d)
 all_probe=$(mktemp -p bin .all-probe.XXXXXX)
-sed -e 's|pacman -Qq "$REVERSAL_AUR"|false|g' -e 's|-f /usr/share/icons/Reversal/index.theme|-f /nonexistent|' $S > "$all_probe"
+sed -e 's|pacman -Qq "$REVERSAL_AUR"|false|g' -e 's|-f /usr/share/icons/Reversal/index.theme|-f /nonexistent|' $RUN > "$all_probe"
 chmod +x "$all_probe"
 all_out=$(export HOME="$all_home"
           printf '\ny\nno\nno\nno\nno\nno\nno\n' | timeout 30 "./$all_probe" 2>&1)
@@ -196,7 +206,7 @@ chk "...then still offers what they need: Reversal, and the Dark Reader links" \
 # both the command name and HOME are substituted, the same way the
 # dependency probe above fakes a missing adw-gtk-theme.
 pear_probe=$(mktemp)
-sed 's/command -v pear-desktop/command -v definitely-not-pear/' $S > "$pear_probe"
+sed 's/command -v pear-desktop/command -v definitely-not-pear/' $RUN > "$pear_probe"
 chmod +x "$pear_probe"
 pear_home=$(mktemp -d)
 # n: decline Thunderbird. y: include Pear. n: decline Dark Reader, so its
@@ -242,8 +252,8 @@ chk "the restart command is never executed automatically" \
 
 # --- the panel hands off to it -------------------------------------------
 chk "the panel runs the setup script" "$(grep -c 'bin/hyprchroma-setup' Panel.qml)" "1"
-chk "in a terminal the user can see (Install, Uninstall, Reversal)" \
-  "$(grep -c 'launch", "floating", "terminal", "with", "presentation"' Panel.qml)" "3"
+chk "in a terminal the user can see (Install, Uninstall, Reversal, Yaru)" \
+  "$(grep -c 'launch", "floating", "terminal", "with", "presentation"' Panel.qml)" "4"
 # The panel's comment mentions makepkg to explain why a terminal is needed;
 # what it must not contain is a build command.
 chk "the panel embeds no build command of its own" \
@@ -290,8 +300,8 @@ chk "already on, n: off" "$(restart_answer confirm n)" "off"
 chk "a legacy force setting counts as on" "$(restart_answer force '')" "confirm"
 chk "yes always means on: no question asks to turn it off" \
   "$(grep -v '^[[:space:]]*#' $S | grep -ci 'ask "turn it off')" "0"
-chk "only the restart question can default to yes" \
-  "$(grep -E 'ask "[^"]*" "' $S | grep -c .)" "1"
+chk "only the restart and Qt questions can default to yes, from what is recorded" \
+  "$(grep -E 'ask "[^"]*" "' $S | sed -E 's/.*ask "([^"]*)".*/\1/' | paste -sd'|')" "Include Qt and KDE|Show the restart list after each theme change"
 chk "the question names the risk" \
   "$(grep -c 'save your work first' $S)" "1"
 chk "it leads with what yes does" \
@@ -310,7 +320,7 @@ logo_rows=$(( $(wc -l < "${OMARCHY_PATH:-/usr/share/omarchy}/logo.txt" 2>/dev/nu
 fit_home=$(mktemp -d); trap 'rm -rf "$fit_home"' EXIT
 first=$( ( unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_CACHE_HOME
            export HOME=$fit_home
-           printf 'n\n' | timeout 30 ./$S 2>&1 ) | sed 's/\x1b\[[0-9;]*m//g')
+           printf 'n\n' | timeout 30 ./$RUN 2>&1 ) | sed 's/\x1b\[[0-9;]*m//g')
 first_rows=$(sed '/^Nothing was changed\.$/,$d' <<<"$first" | wc -l)
 chk "the first screen shows the intro, what is new, and the question, without scrolling" \
   "$(( logo_rows + first_rows + 1 <= 30 )),$(grep -c '^Omarchroma setup$' <<<"$first"),$(grep -c "^What's new in" <<<"$first")" "1,1,1"
@@ -322,10 +332,39 @@ chk "WHATSNEW.md stays short: one line per item" \
 # The next block starts on a cleared screen, and fits it too.
 second=$( ( unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_CACHE_HOME
             export HOME=$fit_home
-            printf '\nn\nn\nn\nn\nn\nn\nn\nn\nno\n' | timeout 30 ./$S 2>&1 ) |
+            printf '\nn\nn\nn\nn\nn\nn\nn\nn\nno\n' | timeout 30 ./$RUN 2>&1 ) |
           awk 'BEGIN{RS="\033\\[H\033\\[2J"} NR==2' | sed 's/\x1b\[[0-9;]*m//g')
 second_rows=$(awk '/^Additional Apps$/{exit} {print}' <<<"$second" | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}' | wc -l)
 chk "the frameworks block starts at the top and fits, with its question" \
   "$(grep -c '^Frameworks$' <<<"$second"),$(( second_rows + 1 <= 30 && second_rows > 10 ))" "1,1"
 chk "...one line per framework, none wrapping" \
   "$(awk '/^Additional Apps$/{exit} length > 80' <<<"$second" | wc -l)" "0"
+
+# --- Omarchy 4.6: Qt and KDE is off unless asked for --------------------------
+# Omarchy themes Qt itself there (qtengine), so the overview says so, the
+# question is asked on its own -- even with every framework switched on -- and
+# return declines it.
+RUN46=$(as_omarchy true)
+qt_home=$(mktemp -d)
+qt_out=$( ( unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_CACHE_HOME
+            export HOME=$qt_home
+            printf '\ny\n\nno\nno\nno\nno\nno\nno\nno\n' | timeout 30 ./$RUN46 2>&1 ) | sed 's/\x1b\[[0-9;]*m//g')
+chk "on 4.6 the overview says Qt and KDE is off, and why" \
+  "$(grep -c 'Qt and KDE           Off: Omarchy 4.6+ themes Qt itself; asked for below' <<<"$qt_out")" "1"
+chk "...it is asked about even with every framework on, and explained" \
+  "$(grep -c '^Qt and KDE$' <<<"$qt_out"),$(grep -c 'Omarchy 4.6 colors Qt apps itself, through qtengine' <<<"$qt_out")" "1,1"
+chk "...and return leaves it out of what is switched on" \
+  "$(sed -n '/^Switching on:/,/^$/p' <<<"$qt_out" | grep -c 'Qt and KDE')" "0"
+mkdir -p "$qt_home/.local/state/hyprchroma"
+printf '{"frameworks":{"qtKde":true}}\n' > "$qt_home/.local/state/hyprchroma/settings.json"
+qt_on=$( ( unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_CACHE_HOME
+           export HOME=$qt_home
+           printf '\ny\n\nno\nno\nno\nno\nno\nno\nno\n' | timeout 30 ./$RUN46 2>&1 ) | sed 's/\x1b\[[0-9;]*m//g')
+chk "...while a recorded on is kept by return" \
+  "$(grep -c 'It is on now.' <<<"$(sed -n '/^Qt and KDE$/,/^Additional Apps$/p' <<<"$qt_on")"),$(sed -n '/^Switching on:/,/^$/p' <<<"$qt_on" | grep -c '  Qt and KDE')" "1,1"
+chk "before 4.6 it is neither asked nor called off" \
+  "$(grep -c '^Qt and KDE$' <<<"$out"),$(grep -c 'Always on: Qt and KDE apps' <<<"$out")" "0,1"
+chk "the answer is recorded either way on 4.6, after the build" \
+  "$(grep -c 'hyprchroma --target=qt-kde --set-enabled=' $S),$(awk '/"\$here\/packaging" makepkg/{seen=1} /hyprchroma --target=qt-kde --set-enabled=/{print (seen?"after":"before")}' $S)" "1,after"
+rm -rf "$qt_home"
+rm -f "$RUN" "$RUN46"

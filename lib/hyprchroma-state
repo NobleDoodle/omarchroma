@@ -4722,11 +4722,23 @@ def watch_browser_exit(state_dir, data_dir, action="sync"):
             return
 
 
+def omarchy_themes_qt():
+    """Whether Omarchy themes Qt itself (4.6 and later), as bin/hyprchroma's
+    omarchy_themes_qt decides it: its omarchy-theme-set-qt is there."""
+    roots = [OMARCHY_PACKAGED_BIN]
+    if os.environ.get("OMARCHY_PATH", "").startswith("/"):
+        roots.append(Path(os.environ["OMARCHY_PATH"]) / "bin")
+    return any(os.path.exists(root / "omarchy-theme-set-qt") for root in roots)
+
+
 def framework_enabled(frameworks, key):
     """As the sync script reads it: only a recorded true turns an opt-in
-    framework on, and only a recorded false turns any other off."""
+    framework on, and only a recorded false turns any other off. Qt/KDE is
+    opt-in where Omarchy themes Qt itself."""
     value = frameworks.get(key)
-    return value is True if key in OPT_IN_FRAMEWORKS else value is not False
+    if key in OPT_IN_FRAMEWORKS or (key == "qtKde" and omarchy_themes_qt()):
+        return value is True
+    return value is not False
 
 
 def file_signature(path):

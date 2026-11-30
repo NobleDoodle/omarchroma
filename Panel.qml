@@ -557,9 +557,11 @@ Panel {
   // Flatpak, additional browsers and Thunderbird are opt-in -- one widens
   // what every sandboxed app may read, the others write into profiles -- so
   // they are off unless settings record them on.
+  // qtKde is null until settings record it: its default depends on Omarchy,
+  // see omarchyThemesQt.
   property var enabledTargets: ({
     gtk: true,
-    qtKde: true,
+    qtKde: null,
     darkReader: true,
     pear: true,
     flatpak: false,
@@ -578,7 +580,24 @@ Panel {
     var key = targetKey(target)
     if (key === "flatpak" || key === "browsers" || key === "thunderbird" || key === "icons")
       return enabledTargets[key] === true
+    if (key === "qtKde" && (enabledTargets.qtKde === null || enabledTargets.qtKde === undefined))
+      return !root.omarchyThemesQt
     return enabledTargets[key] !== false
+  }
+
+  // Omarchy 4.6 themes Qt itself, through qtengine, so Qt/KDE here is off
+  // unless switched on. Decided the way the service decides it
+  // (omarchy_themes_qt in bin/hyprchroma): Omarchy's omarchy-theme-set-qt is
+  // there. Assumed until the check answers, so the row never flashes on.
+  property bool omarchyThemesQt: true
+  Process {
+    id: omarchyQtProcess
+    running: true
+    command: [ "/usr/bin/bash", "-c",
+      "[[ -e /usr/share/omarchy/bin/omarchy-theme-set-qt ]] || "
+      + "[[ ${OMARCHY_PATH:-} == /* && -e $OMARCHY_PATH/bin/omarchy-theme-set-qt ]]" ]
+    environment: ({ PATH: root.trustedPath })
+    onExited: function(code) { root.omarchyThemesQt = code === 0 }
   }
 
   function setTargetEnabled(target, enabled) {
@@ -586,7 +605,7 @@ Panel {
     var key = targetKey(target)
     var next = {
       gtk: enabledTargets.gtk !== false,
-      qtKde: enabledTargets.qtKde !== false,
+      qtKde: root.targetEnabled("qt-kde"),
       darkReader: enabledTargets.darkReader !== false,
       pear: enabledTargets.pear !== false,
       flatpak: enabledTargets.flatpak === true,
@@ -644,7 +663,9 @@ Panel {
     || (refreshProcess.running && (root.activeTarget === "icons" || root.activeTarget === "all"))
   readonly property string folderMode: ["background", "accent", "border", "yaru"].indexOf(String(iconStatus.mode)) !== -1
     ? String(iconStatus.mode) : "accent"
-  readonly property string iconSet: iconStatus.icon_set === "yaru" ? "yaru" : "reversal"
+  readonly property string iconSet: ["yaru", "adwaita"].indexOf(String(iconStatus.icon_set)) !== -1
+    ? String(iconStatus.icon_set) : "reversal"
+  readonly property var iconSetLabels: ({ reversal: "Reversal", yaru: "Yaru", adwaita: "Adwaita" })
   readonly property bool iconCovers: iconStatus.covers !== false
   readonly property bool coversApply: root.iconSet === "reversal"
   readonly property var folderModes: [
@@ -688,11 +709,16 @@ Panel {
 
   function setFolderMode(mode) { if (mode !== root.folderMode) root.runIcons(["folders", mode]) }
   function nextFolderMode() { root.runIcons(["folders", "next"]) }
-  // Reversal not installed yet: choosing it offers the install instead, in the
-  // same terminal setup uses, which switches to it once it is there.
+  // Reversal or Yaru not installed yet: choosing it offers the install
+  // instead, in the same terminal setup uses, which switches to it once it is
+  // there. Omarchy stopped shipping Yaru in 4.6. Adwaita comes with GTK.
   function setIconSet(name) {
     if (name === "reversal" && root.iconStatusKnown && !root.setInstalled("reversal")) {
       root.installReversal()
+      return
+    }
+    if (name === "yaru" && root.iconStatusKnown && !root.setInstalled("yaru")) {
+      root.installYaru()
       return
     }
     if (name !== root.iconSet && root.setInstalled(name)) root.runIcons(["set", name])
@@ -711,7 +737,20 @@ Panel {
     root.close()
     reversalProcess.running = true
   }
-  // Plates are Reversal's shape; with Yaru every app keeps its own icon.
+
+  Process {
+    id: yaruProcess
+    command: [ "omarchy", "launch", "floating", "terminal", "with", "presentation", root.setupScript, "--yaru" ]
+    environment: ({ PATH: root.trustedPath })
+    onExited: iconsStatusProcess.running = true
+  }
+
+  function installYaru() {
+    if (yaruProcess.running || !root.dependencyPresent) return
+    root.close()
+    yaruProcess.running = true
+  }
+  // Plates are Reversal's shape; with Yaru or Adwaita every app keeps its own icon.
   function toggleCovers() {
     if (root.coversApply) root.runIcons(["covers", root.iconCovers ? "off" : "on"])
   }
@@ -763,7 +802,7 @@ Panel {
     var last = root.iconStatus.last_apply || {}
     if (last.clip === undefined) return "not applied yet"
     var drawn = (last.clip || 0) + (last.plate || 0) + (last.plain || 0)
-    if (root.iconSet === "yaru") return drawn + " as Yaru or the app's own"
+    if (root.iconSet !== "reversal") return drawn + " as " + root.iconSetLabels[root.iconSet] + " or the app's own"
     if (!root.iconCovers) return (last.plain || 0) + " drawn as they are"
     return drawn + " (" + (last.plate || 0) + " on a plate, " + (last.clip || 0) + " clipped)"
   }
@@ -915,8 +954,8 @@ Panel {
       }
       return
     }
-    // Icons: i switches it, 1-4 pick where folders take their color, r and y
-    // the icon set, c covers, a applies again; its own row's number goes back.
+    // Icons: i switches it, 1-4 pick where folders take their color, r, y and
+    // d the icon set, c covers, a applies again; its own row's number goes back.
     // "?" still opens About, which credits the icon sets.
     if (root.iconsOpen) {
       if (key === "i") { root.setTargetEnabled("icons", !root.targetEnabled("icons")); return }
@@ -926,6 +965,7 @@ Panel {
       if (key === "4") { root.setFolderMode("yaru"); return }
       if (key === "r") { root.setIconSet("reversal"); return }
       if (key === "y") { root.setIconSet("yaru"); return }
+      if (key === "d") { root.setIconSet("adwaita"); return }
       if (key === "c") { root.toggleCovers(); return }
       if (key === "a") { root.reapplyIcons(); return }
       if (key === String(root.iconsRowNumber)) { root.iconsOpen = false; return }
@@ -1040,7 +1080,7 @@ Panel {
         root.removedTargets = Array.isArray(parsed.removed) ? parsed.removed : []
         root.enabledTargets = {
           gtk: frameworks.gtk !== false,
-          qtKde: frameworks.qtKde !== false,
+          qtKde: frameworks.qtKde === undefined || frameworks.qtKde === null ? null : frameworks.qtKde !== false,
           darkReader: frameworks.darkReader !== false,
           pear: frameworks.pear !== false,
           flatpak: frameworks.flatpak === true,
@@ -1052,13 +1092,13 @@ Panel {
         var mode = parsed.restartMode === "force" ? "confirm" : parsed.restartMode
         root.restartMode = root.restartModes.indexOf(mode) !== -1 ? mode : "off"
       } catch (error) {
-        root.enabledTargets = { gtk: true, qtKde: true, darkReader: true, pear: true, flatpak: false, browsers: false, thunderbird: false, icons: false }
+        root.enabledTargets = { gtk: true, qtKde: null, darkReader: true, pear: true, flatpak: false, browsers: false, thunderbird: false, icons: false }
         root.restartMode = "off"
       }
     }
     onLoadFailed: {
       root.settingsLoaded = false
-      root.enabledTargets = { gtk: true, qtKde: true, darkReader: true, pear: true, flatpak: false, browsers: false, thunderbird: false, icons: false }
+      root.enabledTargets = { gtk: true, qtKde: null, darkReader: true, pear: true, flatpak: false, browsers: false, thunderbird: false, icons: false }
       root.restartMode = "off"
     }
   }
@@ -1724,7 +1764,8 @@ Panel {
               { label: "License", value: (root.pluginLicense !== "" ? root.pluginLicense : "MIT")
                   + (root.pluginAuthor !== "" ? " \u00b7 \u00a9 " + root.pluginAuthor : "") },
               { label: "Reversal icons", value: "yeyushengfan258 \u00b7 GPL-3.0" },
-              { label: "Yaru icons", value: "Ubuntu community \u00b7 CC BY-SA 4.0" }
+              { label: "Yaru icons", value: "Ubuntu community \u00b7 CC BY-SA 4.0" },
+              { label: "Adwaita icons", value: "GNOME Project \u00b7 CC BY-SA 3.0 or LGPL-3.0" }
             ]
             delegate: Item {
               id: fact
@@ -1963,7 +2004,7 @@ Panel {
           Item { width: iconsView.width; height: Style.space(6) }
 
           PanelSectionHeader {
-            text: "Icon set  (r / y)"
+            text: "Icon set  (r / y / d)"
             foreground: root.bar ? root.bar.foreground : Commons.Color.popups.text
             fontFamily: root.bar ? root.bar.fontFamily : Style.font.family
           }
@@ -1977,8 +2018,10 @@ Panel {
             options: [
               { value: "reversal", label: "Reversal" + (root.setInstalled("reversal") ? "" : " (not installed)"),
                 tooltip: root.setInstalled("reversal") ? "" : "Not installed: press r to install it from the AUR (reversal-icon-theme-git)" },
-              { value: "yaru", label: "Yaru" + (root.setInstalled("yaru") ? "" : " (missing)"),
-                tooltip: root.setInstalled("yaru") ? "" : "Not installed (Omarchy normally ships it): sudo pacman -S yaru-icon-theme" }
+              { value: "yaru", label: "Yaru" + (root.setInstalled("yaru") ? "" : " (not installed)"),
+                tooltip: root.setInstalled("yaru") ? "" : "Not installed (Omarchy 4.6 dropped it): press y to install yaru-icon-theme" },
+              { value: "adwaita", label: "Adwaita" + (root.setInstalled("adwaita") ? "" : " (missing)"),
+                tooltip: root.setInstalled("adwaita") ? "" : "Not installed: sudo pacman -S adwaita-icon-theme" }
             ]
             onChanged: function(value) { root.setIconSet(value) }
           }
@@ -2098,7 +2141,7 @@ Panel {
           PanelSeparator { foreground: root.bar ? root.bar.foreground : Commons.Color.popups.text }
 
           // Reversal is the default pack; until it is installed, Icons uses
-          // Yaru and this offers it.
+          // Yaru or Adwaita and this offers it.
           Button {
             width: iconsView.width
             visible: root.iconStatusKnown && !root.setInstalled("reversal")
@@ -2107,6 +2150,18 @@ Panel {
             iconText: "\udb80\uddda"
             foreground: root.bar ? root.bar.foreground : Commons.Color.popups.text
             onClicked: root.installReversal()
+          }
+
+          // Yaru chosen, but gone: Omarchy 4.6 removes the package it used to
+          // ship, so a set chosen before the upgrade is offered back here.
+          Button {
+            width: iconsView.width
+            visible: root.iconStatusKnown && root.iconSet === "yaru" && !root.setInstalled("yaru")
+            enabled: !yaruProcess.running
+            text: "Install Yaru...  (y)"
+            iconText: "\udb80\uddda"
+            foreground: root.bar ? root.bar.foreground : Commons.Color.popups.text
+            onClicked: root.installYaru()
           }
 
           Button {
@@ -2257,7 +2312,7 @@ Panel {
             Text {
               id: rowState
               visible: row.modelData.view === true
-              text: root.targetEnabled("icons") ? (root.iconSet === "yaru" ? "Yaru" : "Reversal") : "Off"
+              text: root.targetEnabled("icons") ? root.iconSetLabels[root.iconSet] : "Off"
               textFormat: Text.PlainText
               color: Commons.Color.muted
               font.family: root.bar ? root.bar.fontFamily : Style.font.family

@@ -1,16 +1,18 @@
 #!/usr/bin/python3 -I
-"""Hyprchroma's Icons framework: Reversal or Yaru for every Omarchy theme.
+"""Hyprchroma's Icons framework: Reversal, Yaru or Adwaita for every Omarchy theme.
 
 Every Omarchy theme points at one icon theme, Omarchroma-Icons, in ~/.icons. Its
 Inherits= line names the color variant of the chosen base set (Reversal or
 Yaru) nearest the active theme's accent, -dark on a dark theme, so a theme
-change rewrites one line rather than renaming anything. Folder icons are
+change rewrites one line rather than renaming anything. Adwaita has one variant
+for light and dark alike, so it is always Adwaita itself. Folder icons are
 recolored from the active theme: its sidebar highlight, its accent, or its
 window border. App icons the base set does not ship can be covered with
 Reversal's rounded plate.
 
 Yaru ships its folders as PNG only, so they are traced to SVG once (the
-vectorize section below) and then recolor by hex like Reversal's do.
+vectorize section below) and then recolor by hex like Reversal's do. Adwaita's
+are SVG, and recolor by hex as they are.
 
 Started by bin/hyprchroma, which holds the sync lock around apply and revert.
 Every file written goes through the safe-io block shared with the other
@@ -251,8 +253,14 @@ def safe_read(path, limit: int) -> str | None:
 # ----------------------------------------------------------------- paths --
 
 THEME_NAME = "Omarchroma-Icons"
-ICON_SETS = ("reversal", "yaru")
-SET_LABELS = {"reversal": "Reversal", "yaru": "Yaru"}
+# The same theme under a second name, for Qt. qtengine reloads icons only when
+# the name in its config changes, so each change Qt apps must see swaps the
+# config between the two names: one write, and every Qt app reloads.
+QT_ALT_NAME = THEME_NAME + "-Alt"
+ICON_SETS = ("reversal", "yaru", "adwaita")
+SET_LABELS = {"reversal": "Reversal", "yaru": "Yaru", "adwaita": "Adwaita"}
+# The icon theme each set is, by its folder name.
+SET_ROOTS = {"reversal": "Reversal", "yaru": "Yaru", "adwaita": "Adwaita"}
 FOLDER_MODES = ("background", "accent", "border", "yaru")
 # Part of every stamp below. Bump when the geometry or the recolor rules change.
 # 4: covers are written 0600, so every one is written again.
@@ -330,8 +338,10 @@ def set_installed(icon_set: str) -> bool:
         # The AUR package (reversal-icon-theme-git) installs only the default
         # Reversal and Reversal-dark, under /usr/share/icons; that is enough.
         return find_theme("Reversal") is not None
-    if icon_set == "yaru":
-        return find_theme("Yaru") is not None
+    if icon_set in SET_ROOTS:
+        # Yaru from yaru-icon-theme, which Omarchy stopped shipping in 4.6;
+        # Adwaita from adwaita-icon-theme, which GTK brings along.
+        return find_theme(SET_ROOTS[icon_set]) is not None
     return False
 
 
@@ -713,6 +723,9 @@ def theme_mode(slug: str) -> str:
 def base_theme_for(slug: str, chosen_set: str | None = None) -> str:
     """What the generated theme inherits for this theme: Reversal-orange-dark, Yaru-sage, ..."""
     chosen_set = chosen_set or icon_set()
+    if chosen_set == "adwaita":
+        # No color variants and no -dark: the folders carry the theme's color.
+        return "Adwaita"
     accent = theme_color(slug, "accent")
     fallbacks = {
         "reversal": {"omacarchy": "Reversal-grey", "osaka-jade": "Reversal-green"},
@@ -814,20 +827,41 @@ def mode_source(slug: str, mode: str) -> str:
     return background
 
 
+# About as saturated as an sRGB color gets in OKLCh, outside the reds and
+# magentas; see relative_roles.
+_FULL_CHROMA = 0.25
+
+
 def yaru_roles(face: str) -> dict[str, str]:
-    """Every Yaru folder role for a new face, keeping Yaru's own steps: each
-    role keeps its OKLCh lightness ratio (darker roles) or offset (lighter),
-    its chroma ratio and its hue offset from Yaru's orange face."""
-    base_l, base_c, base_h = oklch(ROLES["face"])
+    """Every Yaru folder role for a new face, keeping Yaru's own steps."""
+    return relative_roles(face, ROLES)
+
+
+def relative_roles(face: str, template: dict[str, str]) -> dict[str, str]:
+    """Every folder role of a set for a new face, keeping the set's own steps:
+    each role keeps its OKLCh lightness ratio (darker roles) or offset
+    (lighter), its chroma ratio and its hue offset from the set's own face.
+
+    A role more saturated than the face (Adwaita's back is twice its pale
+    front's) gains that much over the face at the set's own saturation or
+    below; the gain fades to nothing as the face nears full saturation, where
+    doubling it would clip to a flat primary. The set's own face gets its own
+    artwork back exactly. Yaru has no such role, so its folders are unchanged."""
+    base_l, base_c, base_h = oklch(template["face"])
     face_l, face_c, face_h = oklch(face)
     roles = {}
-    for role, value in ROLES.items():
+    for role, value in template.items():
         if role == "face":
             roles[role] = face.lower()
             continue
         role_l, role_c, role_h = oklch(value)
         lightness = face_l * role_l / base_l if role_l < base_l else min(0.98, face_l + role_l - base_l)
-        chroma = face_c * (role_c / base_c if base_c else 1.0)
+        ratio = role_c / base_c if base_c else 1.0
+        if ratio <= 1.0:
+            chroma = face_c * ratio
+        else:
+            fade = min(1.0, max(0.0, (_FULL_CHROMA - face_c) / (_FULL_CHROMA - base_c)))
+            chroma = face_c + (role_c - base_c) * fade
         roles[role] = _lch_to_hex(lightness, chroma, face_h + (role_h - base_h))
     return roles
 
@@ -836,8 +870,8 @@ def folder_palette(slug: str, mode: str | None = None, chosen_set: str | None = 
     chosen = mode if mode in FOLDER_MODES else folder_mode()
     chosen_set = chosen_set or icon_set()
     source = mode_source(slug, chosen)
-    if chosen_set == "yaru":
-        roles = yaru_roles(source)
+    if chosen_set in FOLDER_ROLES:
+        roles = relative_roles(source, FOLDER_ROLES[chosen_set])
         face, shade = roles["face"], roles["tab"]
     else:
         face, shade = folder_colors(source)
@@ -846,10 +880,6 @@ def folder_palette(slug: str, mode: str | None = None, chosen_set: str | None = 
 
 # ------------------------------------------------------------- base sets --
 
-def reversal_dir() -> Path | None:
-    return find_theme("Reversal")
-
-
 def _walk_icons(root: Path, follow: bool = False):
     for directory, _dirs, files in os.walk(root, followlinks=follow):
         if "/apps" not in directory and "/devices" not in directory:
@@ -857,10 +887,11 @@ def _walk_icons(root: Path, follow: bool = False):
         yield directory, files
 
 
-def reversal_icon_names() -> dict[str, Path]:
-    """Icon stem to one scalable (or any) SVG in the base Reversal theme."""
+def reversal_icon_names(name: str = "Reversal") -> dict[str, Path]:
+    """Icon stem to one scalable (or any) SVG in the base Reversal theme, or
+    in Adwaita, which is laid out the same way and is SVG throughout."""
     found: dict[str, tuple[int, Path]] = {}
-    root = reversal_dir()
+    root = find_theme(name)
     if root is None:
         return {}
     for directory, files in _walk_icons(root, follow=True):
@@ -895,7 +926,9 @@ def yaru_icon_names() -> dict[str, Path]:
 
 
 def base_icon_names(chosen_set: str) -> dict[str, Path]:
-    return yaru_icon_names() if chosen_set == "yaru" else reversal_icon_names()
+    if chosen_set == "yaru":
+        return yaru_icon_names()
+    return reversal_icon_names("Adwaita" if chosen_set == "adwaita" else "Reversal")
 
 
 # Every program this starts has a time limit, as hyprctl calls elsewhere do:
@@ -1510,7 +1543,7 @@ def apps_stamp(chosen_set: str, covers: bool, store: Path) -> str:
             listed += 1
             if listed > _STAMP_LIMIT:
                 return ""  # too much to stamp cheaply: always scan
-    base = find_theme("Yaru" if chosen_set == "yaru" else "Reversal")
+    base = find_theme(SET_ROOTS.get(chosen_set, "Reversal"))
     parts.append(f"base {_mtime(base / 'index.theme') if base else '-'}")
     for root in _icon_bases():
         try:
@@ -1619,17 +1652,20 @@ def generate(store: Path, covers: bool, chosen_set: str) -> dict[str, int]:
                 remembered = original
                 absolute_sources[stem] = str(source)
 
-        # Yaru: the menu takes the first SVG it finds, and Reversal's SVGs would
-        # win over Yaru's PNGs, so every visible app gets an entry: Yaru's own
-        # icon, else the app's own, drawn as-is. Plates are Reversal's shape.
-        draw_plain = not covers or chosen_set == "yaru"
-        if chosen_set == "yaru" and not icon.startswith("/"):
-            yaru_path = names.get(stem)
-            if yaru_path is not None and yaru_path.suffix == ".svg":
-                _link_into(store, stem, yaru_path)
+        # Yaru and Adwaita: the menu takes the first SVG it finds, and an
+        # installed Reversal's SVGs would win over the set's own icons, so
+        # every visible app gets an entry: the set's own icon, else the app's
+        # own, drawn as-is. Plates are Reversal's shape. (Adwaita ships no app
+        # icons at all, so there every app keeps its own.)
+        own_icons = chosen_set != "reversal"
+        draw_plain = not covers or own_icons
+        if own_icons and not icon.startswith("/"):
+            set_path = names.get(stem)
+            if set_path is not None and set_path.suffix == ".svg":
+                _link_into(store, stem, set_path)
                 wanted.add(f"{stem}.svg")
                 return
-            source = yaru_path or source or sources.get(stem)
+            source = set_path or source or sources.get(stem)
             if source is None or not source.is_file():
                 counts["skipped"] += 1
                 return
@@ -1646,13 +1682,13 @@ def generate(store: Path, covers: bool, chosen_set: str) -> dict[str, int]:
         # hicolor copy (Files' blue cabinet) is often found before Reversal's.
         # Here, in ~/.icons, it is found first. Reversal and Reversal-dark
         # share their app icons, so the light theme's file serves both.
-        if chosen_set != "yaru" and stem in names and not icon.startswith("/"):
+        if not own_icons and stem in names and not icon.startswith("/"):
             if names[stem].suffix == ".svg":
                 _link_into(store, stem, names[stem])
                 wanted.add(f"{stem}.svg")
                 counts["alias"] += 1
             return
-        if chosen_set != "yaru" and not covers and not icon.startswith("/") and not remembered:
+        if not own_icons and not covers and not icon.startswith("/") and not remembered:
             return
         source = source or sources.get(stem)
         if source is None or not source.is_file():
@@ -1745,10 +1781,30 @@ def ensure_yaru_templates() -> Path:
     return target
 
 
+# Adwaita's folder artwork in its own blue, from scalable/places: the front
+# (face, which is the theme color exactly, as Reversal's is), the back (tab),
+# the gradient showing as a rim under the front, and the two light stops at
+# the rim's ends. Its other places (the trash, network servers) share a blue
+# or two with these and are left alone.
+ADWAITA_ROLES = {
+    "face": "#a4caee",
+    "tab": "#438de6",
+    "rim": "#62a0ea",
+    "shine": "#afd4ff",
+    "edge": "#c0d5ea",
+}
+ADWAITA_FOLDERS = re.compile(r"^(folder(-[a-z-]+)?|user-home|user-desktop|user-bookmarks)\.svg$")
+
+
 def folder_templates(chosen_set: str) -> tuple[Path, tuple[tuple[str, str], ...]]:
     """Template folder artwork and its (template hex, role) pairs."""
     if chosen_set == "yaru":
         return ensure_yaru_templates(), tuple((value, role) for role, value in ROLES.items())
+    if chosen_set == "adwaita":
+        adwaita = find_theme("Adwaita")
+        if adwaita is None:
+            raise SystemExit("Adwaita is not installed (adwaita-icon-theme)")
+        return adwaita / "scalable/places", tuple((value, role) for role, value in ADWAITA_ROLES.items())
     reversal = find_theme("Reversal")
     if reversal is None:
         raise SystemExit("Reversal is not installed")
@@ -1777,12 +1833,17 @@ def _recolor_folders_locked(slug: str, mode: str | None) -> dict[str, str]:
     templates, template_roles = folder_templates(chosen_set)
     if not templates.is_dir():
         raise SystemExit(f"missing folder templates: {templates}")
-    targets = yaru_roles(palette["face"]) if chosen_set == "yaru" else {"face": palette["face"], "tab": palette["shade"]}
+    if chosen_set in FOLDER_ROLES:
+        targets = relative_roles(palette["face"], FOLDER_ROLES[chosen_set])
+    else:
+        targets = {"face": palette["face"], "tab": palette["shade"]}
     pattern = re.compile("|".join(re.escape(value) for value, _role in template_roles), re.I)
     by_hex = {value.lower(): targets[role] for value, role in template_roles}
     written: set[str] = set()
     for svg in templates.glob("*.svg"):
         if svg.is_symlink():
+            continue
+        if chosen_set == "adwaita" and not ADWAITA_FOLDERS.match(svg.name):
             continue
         body = _read(svg, 1 << 22)
         updated = pattern.sub(lambda match: by_hex[match.group(0).lower()], body)
@@ -1884,11 +1945,14 @@ def install_theme(base: str) -> bool:
             remove_entry(old)
     _link_dir_contents(place_store(), theme_dir() / "places" / "scalable")
     write_if_changed(theme_dir() / "index.theme", _index_theme(base, f"apps/{generation}"), 0o644)
-    link = public_icons() / THEME_NAME
     target = os.path.relpath(theme_dir(), public_icons())
-    if not (link.is_symlink() and os.readlink(link) == target):
-        if link.is_symlink() or not link.exists():
-            replace_symlink(link, target)
+    # The second name, for Qt (see QT_ALT_NAME), beside the first: the app
+    # menu does not scan these links, so it sees the theme once.
+    for name in (THEME_NAME, QT_ALT_NAME):
+        link = public_icons() / name
+        if not (link.is_symlink() and os.readlink(link) == target):
+            if link.is_symlink() or not link.exists():
+                replace_symlink(link, target)
     return changed
 
 
@@ -1965,10 +2029,92 @@ def write_theme_pointers(base_changed: bool) -> None:
                 write_text(_backup_dir() / "staged-icons.theme", _read(staged, 4096), 0o644)
             dirty = True
         write_text(staged, pointer, 0o644)
+    dirty |= point_qt(manifest, base_changed)
     if dirty:
         write_json_file(_backup_dir() / "manifest.json", manifest)
     if base_changed or gsettings_get() != THEME_NAME:
         nudge_gtk()
+
+
+# ------------------------------------------------------------------- Qt --
+# Omarchy 4.6 themes Qt through qtengine, whose config names the icon theme.
+# Omarchy sets it to Adwaita at every theme change (omarchy-theme-set-qt),
+# before its hooks run, so Icons points it back at this theme on every apply.
+# Only an existing config is changed: without one, qtengine is not in use.
+
+def qtengine_config() -> Path:
+    return _xdg("XDG_CONFIG_HOME", ".config") / "qtengine" / "config.json"
+
+
+def _read_qtengine() -> tuple[Path, dict] | None:
+    """The real path of qtengine's config (a dotfile manager's link is written
+    through, as Omarchy does) and its contents, or None: missing, not JSON,
+    or not shaped as qtengine writes it."""
+    path = qtengine_config()
+    if not path.is_file():
+        return None
+    real = Path(os.path.realpath(path))
+    text = safe_read(real, 1 << 20)
+    try:
+        data = json.loads(text) if text is not None else None
+    except ValueError:
+        return None
+    if not isinstance(data, dict) or not isinstance(data.setdefault("theme", {}), dict):
+        return None
+    return real, data
+
+
+def point_qt(manifest: dict, nudge: bool) -> bool:
+    """Point qtengine at this theme. With nudge -- the theme's contents changed
+    under the same name -- it moves to the other name, which is what makes
+    running Qt apps load it again. The icon theme it named before is kept in
+    manifest for revert, once. True when manifest changed."""
+    found = _read_qtengine()
+    if found is None:
+        return False
+    real, data = found
+    current = data["theme"].get("iconTheme")
+    dirty = False
+    if current not in (THEME_NAME, QT_ALT_NAME):
+        if "qtengine" not in manifest:
+            manifest["qtengine"] = current if isinstance(current, str) else ""
+            dirty = True
+        wanted = THEME_NAME
+    elif nudge:
+        wanted = QT_ALT_NAME if current == THEME_NAME else THEME_NAME
+    else:
+        return dirty
+    data["theme"]["iconTheme"] = wanted
+    write_text(real, json.dumps(data, indent=2) + "\n")
+    return dirty
+
+
+def nudge_qt() -> None:
+    """Running Qt apps load the theme again: after a folder color change."""
+    manifest = _backup_manifest()
+    if point_qt(manifest, True):
+        write_json_file(_backup_dir() / "manifest.json", manifest)
+
+
+def restore_qt(manifest: dict) -> None:
+    """qtengine's icon theme back to what it named before Icons, if it still
+    names this theme: Omarchy's Adwaita when nothing was recorded. A value
+    recorded as nothing takes the key away again."""
+    found = _read_qtengine()
+    if found is None:
+        return
+    real, data = found
+    if data["theme"].get("iconTheme") not in (THEME_NAME, QT_ALT_NAME):
+        return
+    saved = manifest.get("qtengine")
+    if saved == "":
+        data["theme"].pop("iconTheme", None)
+    else:
+        # The backup is in the state folder, which anything running as this
+        # user can write: only an icon theme's name is put back.
+        data["theme"]["iconTheme"] = (saved if isinstance(saved, str) and _ICON_NAME.fullmatch(saved)
+                                      and len(saved) <= 128 else "Adwaita")
+    write_text(real, json.dumps(data, indent=2) + "\n")
 
 
 # ------------------------------------------------- telling running apps --
@@ -2081,8 +2227,8 @@ def apply(slug: str = "", reuse_apps: bool = False) -> dict:
                 # may rewrite a desktop file of the user's own.
                 write_json_file(state_dir() / APPS_STAMP,
                                 {"stamp": apps_stamp(chosen_set, covers, store), "counts": counts})
-            base = base_theme_for(slug, chosen_set) if slug else (
-                "Yaru-dark" if chosen_set == "yaru" else "Reversal-dark")
+            base = base_theme_for(slug, chosen_set) if slug else {
+                "yaru": "Yaru-dark", "adwaita": "Adwaita"}.get(chosen_set, "Reversal-dark")
             base_changed = install_theme(base)
             refresh_icon_cache()
             write_theme_pointers(base_changed or "written" in palette)
@@ -2117,6 +2263,7 @@ def set_folders(mode: str, apply_now: bool) -> dict:
     if "written" in palette:
         nudge_gtk()
         nudge_kde()
+        nudge_qt()
     return write_status(palette, error="")
 
 
@@ -2167,9 +2314,11 @@ def revert() -> None:
         originals = read_json_file(state_dir() / "absolute-icons.json", {})
         for path_text, icon in originals.items():
             _restore_absolute(path_text, icon)
-        link = public_icons() / THEME_NAME
-        if link.is_symlink():
-            remove_entry(link)
+        restore_qt(manifest)
+        for name in (THEME_NAME, QT_ALT_NAME):
+            link = public_icons() / name
+            if link.is_symlink():
+                remove_entry(link)
         remove_tree(theme_dir())
         remove_tree(data_dir())
         for name in ("absolute-icons.json", "absolute-sources.json", "cache.json", "folder-stamp",
@@ -2206,6 +2355,9 @@ ROLES = {
     "emblem": "#731505",
     "emblem-deep": "#550805",
 }
+# Sets whose folders keep every one of their own steps, worked out from the
+# face; Reversal's are a face and a tab, see folder_colors.
+FOLDER_ROLES = {"yaru": ROLES, "adwaita": ADWAITA_ROLES}
 # Each layer is its own role plus every role painted above it inside it, so
 # stacked layers leave no seams.
 _LAYERS = (
@@ -2441,7 +2593,7 @@ def main() -> int:
         return 0
     if args.command == "revert":
         revert()
-        print("reverted; Reversal and Yaru stay installed")
+        print("reverted; the icon sets stay installed")
         return 0
     try:
         summary = apply(args.theme, reuse_apps=args.reuse_apps)

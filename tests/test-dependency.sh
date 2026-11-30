@@ -119,15 +119,15 @@ chk "authenticating is sudo -v, through the keepalive" \
   "$(grep -A3 '^authenticate_for()' bin/hyprchroma-setup | grep -c 'run_sudo -v')" "1"
 chk "an AUR install is checked with pacman afterwards" \
   "$(grep -A6 '^install_built()' bin/hyprchroma-setup | grep -c 'pacman -Qq "\$package"')" "1"
-# Install, Uninstall and the Reversal install: all in a terminal the user can see.
+# Install, Uninstall and the Reversal and Yaru installs: all in a terminal the user can see.
 chk "it runs in a terminal the user can see" \
-  "$(grep -c 'launch", "floating", "terminal", "with", "presentation"' Panel.qml)" "3"
-# Seven: this one, the uninstaller's, the Reversal install's, the Escape
-# handler that has always been there, the restart, which closes the panel out
-# of the way of the windows it reopens, Dismiss, which ends the matter as a
-# restart does, and Help, which hands over to the browser.
+  "$(grep -c 'launch", "floating", "terminal", "with", "presentation"' Panel.qml)" "4"
+# Eight: this one, the uninstaller's, the Reversal and Yaru installs', the
+# Escape handler that has always been there, the restart, which closes the
+# panel out of the way of the windows it reopens, Dismiss, which ends the
+# matter as a restart does, and Help, which hands over to the browser.
 chk "the panel closes before the terminal opens" \
-  "$(countcode 'root.close\(\)' Panel.qml)" "7"
+  "$(countcode 'root.close\(\)' Panel.qml)" "8"
 chk "the service is enabled after building" \
   "$(grep -c '^systemctl --user enable hyprchromad.service' bin/hyprchroma-setup)" "1"
 # Restarted, so an update runs at once: "enable --now" left a running service

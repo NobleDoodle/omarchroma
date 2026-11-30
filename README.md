@@ -8,8 +8,8 @@ Omarchroma applies your active palette to GTK 3/4, libadwaita, GNOME settings,
 Qt/KDE Frameworks, Dark Reader, Flatpak apps, Thunderbird, Pear Desktop
 (YouTube Music), and the browsers Omarchy does not theme itself: Firefox,
 Floorp, Zen, LibreWolf, Waterfox and Vivaldi. If you like, it themes your icons
-too: Reversal or Yaru in the color nearest your theme's accent, with folders
-that take their color from the theme and change with it.
+too: Reversal, Yaru or Adwaita in the color nearest your theme's accent, with
+folders that take their color from the theme and change with it.
 
 It runs as a standalone user service (`hyprchroma`) with an optional Omarchy
 bar widget for convenience.
@@ -84,7 +84,7 @@ hyprchroma --target=gtk --force   # gtk | qt-kde | dark-reader | pear | flatpak 
 hyprchroma framework remove apps  # hide Additional Apps and revert both
 hyprchroma framework restore apps # put the row back, as each switch was
 hyprchroma icons folders next     # folder color: background | accent | border | yaru | next
-hyprchroma icons set yaru         # icon set: reversal | yaru
+hyprchroma icons set adwaita      # icon set: reversal | yaru | adwaita
 hyprchroma icons covers off       # covers for app icons Reversal lacks: on | off
 hyprchroma palette --capture      # pin the current palette to a file
 hyprchroma restore --stock        # revert everything to stock defaults
@@ -104,7 +104,7 @@ With the bar widget:
 | `8`, `9` (while it is open) | Thunderbird, then Pear Desktop (YouTube Music) |
 | `i` (in Icons) | Switch Icons on or off |
 | `1` – `4` (in Icons) | Folder color: sidebar highlight, accent, window border, the theme's Yaru color |
-| `r`, `y` (in Icons) | Icon set: Reversal, Yaru. With Reversal not installed, `r` offers to install it |
+| `r`, `y`, `d` (in Icons) | Icon set: Reversal, Yaru, Adwaita. With Reversal or Yaru not installed, `r` or `y` offers to install it |
 | `c` (in Icons) | Covers for app icons Reversal lacks |
 | `a` (in Icons) | Apply again |
 | `r` | Refresh every enabled framework |
@@ -143,15 +143,29 @@ With the bar widget:
   The GTK icon setting is left exactly as Omarchy sets it, unless Icons is on.
 * **Icons** is off until you switch it on (`6`, then `i`). Every Omarchy theme
   then points at one icon theme, `Omarchroma-Icons`, that inherits the Reversal or Yaru
-  color nearest the theme's accent (its dark variant on a dark theme). Folders
+  color nearest the theme's accent (its dark variant on a dark theme), or Adwaita,
+  which has one variant for light and dark. Folders
   take the theme's sidebar highlight, accent or window border, or the color of
   the Yaru variant the theme itself names (Yaru-blue, Yaru-sage), as you choose
   (the accent to start with), and change with every theme switch. Open GTK apps repaint their icons at once,
   and running KDE apps are told to reload theirs. App icons Reversal lacks can be put on its rounded plate (covers);
-  a newly installed app gets its cover at the next window event. Yaru ships its
-  folders as images, so Omarchroma traces them to vectors once and recolors
-  those. Switching Icons off puts every theme's own `icons.theme` back.
-* GTK and Qt/KDE are always included. Dark Reader, Flatpak apps, Additional
+  a newly installed app gets its cover at the next window event. With Yaru or
+  Adwaita every app keeps its own icon. Yaru ships its folders as images, so
+  Omarchroma traces them to vectors once and recolors those; Adwaita's are
+  vectors already. Omarchy 4.6 no longer ships Yaru: choosing it (`y`) offers
+  to install `yaru-icon-theme` from the official repositories. Switching Icons
+  off puts every theme's own `icons.theme` back.
+* On Omarchy 4.6, Icons also points Qt apps at the theme, through qtengine's
+  `~/.config/qtengine/config.json` (written through a dotfile manager's link,
+  and only its `iconTheme`). Omarchy resets that to Adwaita at every theme
+  change, before its hooks run; Icons points it back right after. qtengine
+  reloads icons only when that name changes, so when the theme's folders or
+  base change, Icons swaps it between `Omarchroma-Icons` and its second name,
+  `Omarchroma-Icons-Alt`, and running Qt apps repaint without a restart.
+  Switching Icons off puts back the name qtengine had.
+* GTK is always included. Qt/KDE is too before Omarchy 4.6; from 4.6, where
+  Omarchy colors Qt apps itself through qtengine, it is off unless you switch
+  it on (setup asks, and the panel's Qt and KDE row switches it). Dark Reader, Flatpak apps, Additional
   browsers, Icons and Additional Apps are optional. Additional Apps holds Thunderbird
   (off until you switch it on) and Pear Desktop (YouTube Music). Install the
   Dark Reader browser extension manually for it to theme on the next sync.
@@ -255,8 +269,9 @@ stops and changes nothing.
 | [Pear Desktop](https://aur.archlinux.org/packages/pear-desktop-bin) | YouTube Music theming | Install it yourself; it is themed once present |
 | Thunderbird | Mail window theming | Not offered; off until switched on |
 | `flatpak` | Flatpak app theming | Not offered |
-| `yaru-icon-theme` | Icons with Yaru | Ships with Omarchy |
-| [Reversal](https://aur.archlinux.org/packages/reversal-icon-theme-git) | Icons with Reversal, the default pack | Setup offers to build it from the AUR (or later: Icons, then `r`) at the recipe and source commits reviewed for this release; without it, Icons uses Yaru |
+| `yaru-icon-theme` | Icons with Yaru | Shipped with Omarchy before 4.6; setup, or Icons then `y`, offers to install it |
+| `adwaita-icon-theme` | Icons with Adwaita | Comes with GTK |
+| [Reversal](https://aur.archlinux.org/packages/reversal-icon-theme-git) | Icons with Reversal, the default pack | Setup offers to build it from the AUR (or later: Icons, then `r`) at the recipe and source commits reviewed for this release; without it, Icons uses Yaru where it is installed, else Adwaita |
 | `python-pillow` | Icons: app covers and Yaru folders | Setup offers to install it |
 | `python-numpy` | Icons: Yaru folders | Setup offers to install it with Yaru |
 | `bubblewrap` | Setup's build sandbox | Part of Omarchy; setup installs it before building an AUR package without it |
@@ -368,7 +383,7 @@ every other step it means no:
 
 1. Stop and disable `hyprchromad.service`.
 2. Put your apps' theming and icons back, from the snapshot taken before
-   Omarchroma or to Omarchy's defaults. Every theme returns to its own Yaru.
+   Omarchroma or to Omarchy's defaults. Every theme returns to its own icons.
 3. Remove the two theme hooks it added.
 4. Remove the `hyprchroma` package (sudo).
 5. Remove Reversal, if setup installed it (sudo).
