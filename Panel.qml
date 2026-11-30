@@ -682,6 +682,15 @@ Panel {
     { id: "border", label: "Window border", key: "3" },
     { id: "yaru", label: "Theme's Yaru color", key: "4" }
   ]
+  // The theme's Yaru color only for a theme that names one: Omarchy's own
+  // themes stopped doing so in 4.6, and there it would be the accent again.
+  readonly property var folderModesHere: root.folderModes.filter(function(mode) {
+    var info = (root.iconStatus.modes || {})[mode.id] || {}
+    return info.available !== false
+  })
+  function folderModeHere(id) {
+    return root.folderModesHere.some(function(mode) { return mode.id === id })
+  }
   // Its row's number on the main list, which also takes the view back.
   readonly property int iconsRowNumber: {
     for (var i = 0; i < root.visibleFrameworks.length; i++)
@@ -970,7 +979,7 @@ Panel {
       if (key === "1") { root.setFolderMode("background"); return }
       if (key === "2") { root.setFolderMode("accent"); return }
       if (key === "3") { root.setFolderMode("border"); return }
-      if (key === "4") { root.setFolderMode("yaru"); return }
+      if (key === "4") { if (root.folderModeHere("yaru")) root.setFolderMode("yaru"); return }
       if (key === "r") { root.setIconSet("reversal"); return }
       if (key === "y") { root.setIconSet("yaru"); return }
       if (key === "d") { root.setIconSet("adwaita"); return }
@@ -1928,7 +1937,7 @@ Panel {
           }
 
           Repeater {
-            model: root.folderModes
+            model: root.folderModesHere
             delegate: Item {
               id: modeRow
               required property var modelData

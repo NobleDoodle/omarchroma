@@ -866,8 +866,20 @@ def relative_roles(face: str, template: dict[str, str]) -> dict[str, str]:
     return roles
 
 
+def mode_available(slug: str, mode: str) -> bool:
+    """Whether a folder color mode has a color of its own for this theme. The
+    theme's Yaru color needs a theme that names a Yaru variant, which Omarchy's
+    own themes stopped doing in 4.6 (they ship no icons.theme)."""
+    return mode != "yaru" or yaru_color(slug) is not None
+
+
 def folder_palette(slug: str, mode: str | None = None, chosen_set: str | None = None) -> dict[str, str]:
     chosen = mode if mode in FOLDER_MODES else folder_mode()
+    # Saved, but with nothing to read for this theme: the accent, which is
+    # what it would show anyway, and what the panel then marks. A theme that
+    # names a Yaru color takes it again.
+    if not mode_available(slug, chosen):
+        chosen = "accent"
     chosen_set = chosen_set or icon_set()
     source = mode_source(slug, chosen)
     if chosen_set in FOLDER_ROLES:
@@ -2185,7 +2197,8 @@ def write_status(palette: dict | None = None, **extra) -> dict:
         "icon_set": chosen_set,
         "covers": current["covers"],
         "sets": {name: {"label": SET_LABELS[name], "installed": set_installed(name)} for name in ICON_SETS},
-        "modes": {name: {"face": folder_palette(slug, name, chosen_set)["face"], "source": mode_source(slug, name)}
+        "modes": {name: {"face": folder_palette(slug, name, chosen_set)["face"], "source": mode_source(slug, name),
+                         "available": mode_available(slug, name)}
                   for name in FOLDER_MODES},
         "theme": THEME_NAME,
         "applying": bool(previous.get("applying", False)),
@@ -2250,8 +2263,11 @@ def apply(slug: str = "", reuse_apps: bool = False) -> dict:
 def set_folders(mode: str, apply_now: bool) -> dict:
     """Choose the folder color source; recolor at once when the framework is on."""
     if mode == "next":
-        order = FOLDER_MODES
-        mode = order[(order.index(folder_mode()) + 1) % len(order)]
+        # From the mode shown, through the ones this theme has a color for.
+        slug = current_theme_slug()
+        order = [name for name in FOLDER_MODES if mode_available(slug, name)]
+        shown = folder_palette(slug)["mode"]
+        mode = order[(order.index(shown) + 1) % len(order)]
     if mode not in FOLDER_MODES:
         raise SystemExit("folder color must be background, accent, border, yaru or next")
     save_setting("folder_mode", mode)

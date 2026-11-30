@@ -372,6 +372,39 @@ backup.mkdir(parents=True, exist_ok=True)
 cli("revert")
 chk("a planted record is not put back: Omarchy's Adwaita is", qt_icon(), "Adwaita")
 
+# -- the theme's Yaru color, only for a theme that names one --------------------
+# Omarchy 4.6's own themes ship no icons.theme, so they name no Yaru color: a
+# saved choice of it shows, and is marked, as the accent there.
+(stock / "jungle").mkdir(parents=True)
+(stock / "jungle/colors.toml").write_text('accent = "#842e36"\nbackground = "#101914"\nforeground = "#d9e1d4"\nmode = "dark"\n')
+(current / "theme.name").write_text("jungle\n")
+(current / "theme/colors.toml").write_text((stock / "jungle/colors.toml").read_text())
+(current / "theme/icons.theme").unlink(missing_ok=True)
+cli("folders", "yaru"); cli("apply")
+status = json.loads((H / ".local/state/hyprchroma/icons/status.json").read_text())
+chk("on a theme naming no Yaru color, a saved Yaru color shows as the accent",
+    (status["mode"], status["face"], status["modes"]["yaru"]["available"], status["modes"]["accent"]["available"]),
+    ("accent", "#842e36", False, True))
+chk("...while the choice itself is kept", json.loads((H / ".local/state/hyprchroma/icons/settings.json").read_text())["folder_mode"], "yaru")
+cli("folders", "border")
+seen = []
+for _ in range(4):
+    cli("folders", "next")
+    seen.append(json.loads((H / ".local/state/hyprchroma/icons/status.json").read_text())["mode"])
+chk("next goes round the colors this theme has, without the Yaru one", seen, ["background", "accent", "border", "background"])
+cli("folders", "yaru")
+(current / "theme.name").write_text("tokyo-night\n")
+(current / "theme/colors.toml").write_text((stock / "tokyo-night/colors.toml").read_text())
+cli("apply")
+status = json.loads((H / ".local/state/hyprchroma/icons/status.json").read_text())
+chk("a theme that names one takes the Yaru color again", (status["mode"], status["modes"]["yaru"]["available"], status["face"]),
+    ("yaru", True, ic.relative_roles("#2686e6", ic.ADWAITA_ROLES)["face"]))
+chk("the panel lists and keys only the colors the theme has",
+    ("model: root.folderModesHere" in open(REPO + "/Panel.qml").read(),
+     'if (key === "4") { if (root.folderModeHere("yaru")) root.setFolderMode("yaru"); return }' in open(REPO + "/Panel.qml").read()),
+    (True, True))
+cli("revert")
+
 E
 
 # --- end to end: switching the framework on and off through hyprchroma --------
