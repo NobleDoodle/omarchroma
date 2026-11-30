@@ -29,6 +29,7 @@ install:
 	  -d $(PREFIX)/lib/hyprchroma $(LIB)
 	install -Dm755 lib/sync-gtk-theme          $(LIB)/sync-gtk-theme
 	install -Dm755 lib/sync-qt-kde-theme       $(LIB)/sync-qt-kde-theme
+	install -Dm755 lib/hyprchroma-filemanager  $(LIB)/hyprchroma-filemanager
 	install -Dm644 share/pear-theme.css.template $(SHARE)/pear-theme.css.template
 	install -Dm644 share/vesktop-theme.css.template $(SHARE)/vesktop-theme.css.template
 	install -Dm755 share/hooks/hyprchroma      $(SHARE)/hooks/hyprchroma
@@ -38,5 +39,5 @@ install:
 	install -Dm644 LICENSE                     $(LICENSES)/LICENSE
 
 check:
-	bash -n bin/hyprchroma bin/hyprchroma-setup bin/hyprchroma-uninstall lib/sync-gtk-theme lib/sync-qt-kde-theme share/hooks/hyprchroma
+	bash -n bin/hyprchroma bin/hyprchroma-setup bin/hyprchroma-uninstall lib/sync-gtk-theme lib/sync-qt-kde-theme lib/hyprchroma-filemanager share/hooks/hyprchroma
 	/usr/bin/python3 -I -c "import ast;[ast.parse(open(f).read()) for f in ['lib/hyprchroma-state','lib/hyprchroma-dark-reader','lib/hyprchroma-palette','lib/hyprchroma-icons','packaging/launcher.py']]"

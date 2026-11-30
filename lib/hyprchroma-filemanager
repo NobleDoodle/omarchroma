@@ -1,0 +1,279 @@
+#!/usr/bin/env bash
+# File manager: Folio (Omarchy's own) or Nautilus, as filemanager-switch picks
+# it. Choosing one points everything that opens a file manager at it:
+#
+#   - folders open in it (xdg-mime's default for inode/directory)
+#   - "Show in folder" reaches it (the session bus's FileManager1 service,
+#     overridden in ~/.local/share/dbus-1/services, read before /usr/share)
+#   - open and save dialogs: Folio's own portal, or GTK's for Nautilus, which
+#     has none (xdg-desktop-portal's hyprland-portals.conf)
+#   - SUPER+SHIFT+F and SUPER+ALT+SHIFT+F, through `open` below
+#
+# It keeps filemanager-switch's choice file and keybinding block, so either
+# can be used and both agree. Installing a file manager needs sudo, so it is
+# not done here: setup does it, in a terminal (hyprchroma-setup --file-manager).
+#
+#   hyprchroma-filemanager status [--json]
+#   hyprchroma-filemanager use folio|nautilus
+#   hyprchroma-filemanager open [--cwd]
+#   hyprchroma-filemanager forget-keys     (uninstall: our keybinding block only)
+#
+# HYPRCHROMA_FILEMANAGER_NO_SESSION=1 skips the session bus and the portal
+# restart, for tests: nothing outside the files is touched then.
+
+set -uo pipefail
+
+# Commands are resolved from a fixed, verified set of directories rather than
+# from whatever PATH was inherited. Most of these scripts run unattended --
+# from the shell service and from theme hooks -- so a directory someone else
+# can write to appearing earlier in PATH would hand them every command run
+# here; the installer and uninstaller pin it for the same reason even though
+# a person starts those.
+# /usr/local/bin and /usr/local/sbin are not in the set -- nothing this plugin
+# invokes lives there, and they are the entries most often left group-writable
+# on a real machine -- and /bin, /sbin and /usr/sbin are usrmerge symlinks to
+# /usr/bin that add nothing. What is left is checked to be root-owned and
+# unwritable by anyone else rather than assumed to be. /usr/bin/stat is named
+# absolutely because it is the trust root the check is anchored to: if it
+# cannot be trusted, nothing here can be.
+hyprchroma_trusted_path() {
+  local directory owner mode trusted="" unmapped="" overflow inside count
+  # The overflow uid stands in for an owner this namespace does not map --
+  # root's /usr, under systemd's sandboxing. Where it is mapped, as in the host
+  # namespace, it is the nobody account, and trusted with nothing.
+  if [[ -r /proc/self/uid_map ]] && overflow=$(</proc/sys/kernel/overflowuid); then
+    unmapped=$overflow
+    while read -r inside _ count; do
+      (( overflow >= inside && overflow < inside + count )) && unmapped=""
+    done < /proc/self/uid_map
+  fi
+  for directory in /usr/bin /usr/share/omarchy/bin; do
+    [[ -d $directory ]] || continue
+    read -r owner mode < <(/usr/bin/stat -Lc '%u %a' "$directory" 2>/dev/null) || continue
+    # Root, or an owner not mapped into this namespace: under systemd's
+    # sandboxing /usr reports the overflow uid rather than root.
+    [[ $owner == 0 || ( -n $unmapped && $owner == "$unmapped" ) ]] || continue
+    (( (8#$mode & 8#022) == 0 )) || continue
+    trusted="${trusted:+$trusted:}$directory"
+  done
+  # With stat itself unavailable there is nothing to validate against, so fall
+  # back to the same fixed identities rather than to the inherited PATH.
+  printf '%s' "${trusted:-/usr/bin:/usr/share/omarchy/bin}"
+}
+PATH=$(hyprchroma_trusted_path)
+export PATH
+
+# Derived from this script's own resolved location, never from the
+# environment: it chooses which executable performs every write.
+HYPRCHROMA_LIB=$(dirname -- "$(realpath -- "${BASH_SOURCE[0]}")")
+STATE_HELPER=$HYPRCHROMA_LIB/hyprchroma-state
+
+CONFIG_HOME=${XDG_CONFIG_HOME:-$HOME/.config}
+DATA_HOME=${XDG_DATA_HOME:-$HOME/.local/share}
+CHOICE=$CONFIG_HOME/filemanager-switch/choice
+DBUS_OVERRIDE=$DATA_HOME/dbus-1/services/org.freedesktop.FileManager1.service
+PACKAGED_SERVICE=/usr/share/dbus-1/services/org.freedesktop.FileManager1.service
+PORTALS=$CONFIG_HOME/xdg-desktop-portal/hyprland-portals.conf
+BINDINGS=$CONFIG_HOME/hypr/bindings.lua
+MARK_BEGIN="-- >>> filemanager-switch >>>"
+MARK_END="-- <<< filemanager-switch <<<"
+# Files read here belong to the user and to other programs: regular files of a
+# sensible size only, so a FIFO or a huge file can neither hang nor flood this.
+READ_LIMIT=$((1024 * 1024))
+
+fail() { printf 'hyprchroma file-manager: %s\n' "$*" >&2; exit "${2:-1}"; }
+no_session() { [[ ${HYPRCHROMA_FILEMANAGER_NO_SESSION:-0} == 1 ]]; }
+
+# The text of a regular file, or nothing: missing, not a regular file, or
+# larger than READ_LIMIT.
+read_file() {
+  local path=$1
+  [[ -f $path && ! -p $path ]] || return 1
+  (( $(stat -Lc %s -- "$path" 2>/dev/null || echo $((READ_LIMIT + 1))) <= READ_LIMIT )) || return 1
+  cat -- "$path"
+}
+
+# Write stdin to path through the state helper, written through a dotfile
+# manager's link rather than replacing it.
+write_file() {
+  local path=$1 mode=${2:-644} real
+  real=$(realpath -m -- "$path") || return 1
+  "$STATE_HELPER" write-file --path "$real" --mode "$mode"
+}
+
+desktop_for() {
+  case $1 in
+    folio) printf 'folio.desktop' ;;
+    nautilus) printf 'org.gnome.Nautilus.desktop' ;;
+    *) return 1 ;;
+  esac
+}
+
+installed() {
+  case $1 in
+    folio) [[ -x /usr/bin/folio ]] ;;
+    nautilus) [[ -x /usr/bin/nautilus ]] ;;
+    *) return 1 ;;
+  esac
+}
+
+current() {
+  local choice
+  choice=$(read_file "$CHOICE" 2>/dev/null | head -c 32 | tr -d '[:space:]') || true
+  case $choice in
+    folio|nautilus) printf '%s' "$choice"; return ;;
+  esac
+  if [[ $(xdg-mime query default inode/directory 2>/dev/null) == org.gnome.Nautilus.desktop ]]; then
+    printf 'nautilus'
+  else
+    printf 'folio'
+  fi
+}
+
+write_dbus_override() {
+  local exec existing
+  case $1 in
+    folio) exec="/usr/bin/folio" ;;
+    nautilus) exec="/usr/bin/nautilus --gapplication-service" ;;
+  esac
+  # An override of the user's own that is neither ours nor filemanager-switch's
+  # is kept beside it before it is replaced.
+  if existing=$(read_file "$DBUS_OVERRIDE" 2>/dev/null) &&
+     ! grep -qE '^# Managed by (filemanager-switch|Omarchroma)' <<<"$existing"; then
+    printf '%s\n' "$existing" | write_file "$DBUS_OVERRIDE.bak.omarchroma" || return 1
+  fi
+  printf '# Managed by Omarchroma (filemanager-switch)\n[D-BUS Service]\nName=org.freedesktop.FileManager1\nExec=%s\n' \
+    "$exec" | write_file "$DBUS_OVERRIDE" || return 1
+  no_session || busctl --user call org.freedesktop.DBus /org/freedesktop/DBus \
+    org.freedesktop.DBus ReloadConfig >/dev/null 2>&1 || true
+}
+
+portal_value() {
+  case $1 in
+    folio) printf 'folio;gtk' ;;
+    nautilus) printf 'gtk' ;;
+  esac
+}
+
+set_portal() {
+  local value text
+  value=$(portal_value "$1")
+  # Omarchy writes this file; without it the portal keeps its own defaults.
+  text=$(read_file "$PORTALS") || return 0
+  grep -qxF "org.freedesktop.impl.portal.FileChooser=$value" <<<"$text" && return 0
+  if grep -q '^org.freedesktop.impl.portal.FileChooser=' <<<"$text"; then
+    text=$(awk -v v="$value" '/^org\.freedesktop\.impl\.portal\.FileChooser=/ { print "org.freedesktop.impl.portal.FileChooser=" v; next } { print }' <<<"$text")
+  elif grep -q '^\[preferred\]' <<<"$text"; then
+    text=$(awk -v v="$value" '{ print } /^\[preferred\]$/ { print "org.freedesktop.impl.portal.FileChooser=" v }' <<<"$text")
+  else
+    text=$(printf '%s\n[preferred]\norg.freedesktop.impl.portal.FileChooser=%s' "$text" "$value")
+  fi
+  printf '%s\n' "$text" | write_file "$PORTALS" || return 1
+  no_session || systemctl --user try-restart xdg-desktop-portal.service >/dev/null 2>&1 || true
+}
+
+# SUPER+SHIFT+F and SUPER+ALT+SHIFT+F open the chosen file manager. Added once,
+# at the end of bindings.lua; a block filemanager-switch already added is left
+# as it is, since it reads the same choice file.
+ensure_bindings() {
+  local text
+  text=$(read_file "$BINDINGS") || return 0
+  grep -qxF -- "$MARK_BEGIN" <<<"$text" && return 0
+  printf '%s\n\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n' "$text" "$MARK_BEGIN" \
+    '-- File manager keys follow the choice made in Omarchroma (Settings, f).' \
+    'hl.unbind("SUPER + SHIFT + F")' \
+    'o.bind("SUPER + SHIFT + F", "File manager", "hyprchroma file-manager open")' \
+    'hl.unbind("SUPER + ALT + SHIFT + F")' \
+    'o.bind("SUPER + ALT + SHIFT + F", "File manager (cwd)", "hyprchroma file-manager open --cwd")' \
+    "$MARK_END" | write_file "$BINDINGS"
+}
+
+# Uninstalling: take out our block, and only ours -- one that runs hyprchroma,
+# which is about to be gone. filemanager-switch's own block is left.
+forget_keys() {
+  local text
+  text=$(read_file "$BINDINGS") || return 0
+  grep -qxF -- "$MARK_BEGIN" <<<"$text" || return 0
+  awk -v b="$MARK_BEGIN" -v e="$MARK_END" '
+    $0 == b { inblock = 1; block = $0 "\n"; next }
+    inblock { block = block $0 "\n"; if ($0 == e) { inblock = 0; if (block !~ /hyprchroma file-manager/) printf "%s", block; block = "" }; next }
+    { print }
+    END { if (inblock) printf "%s", block }' <<<"$text" | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}' |
+    write_file "$BINDINGS"
+}
+
+use() {
+  local fm=${1:-} desktop
+  desktop=$(desktop_for "$fm") || fail "unknown file manager '$fm' (folio or nautilus)" 2
+  installed "$fm" || fail "$fm is not installed; Omarchroma's Settings can install it" 3
+  mkdir -p -- "$(dirname -- "$CHOICE")" "$(dirname -- "$DBUS_OVERRIDE")"
+  printf '%s\n' "$fm" | write_file "$CHOICE" || fail "could not save the choice"
+  write_dbus_override "$fm" || fail "could not point Show in folder at $fm"
+  xdg-mime default "$desktop" inode/directory ||
+    fail "xdg-mime could not make $fm open folders"
+  [[ $(xdg-mime query default inode/directory 2>/dev/null) == "$desktop" ]] ||
+    fail "folders still open in '$(xdg-mime query default inode/directory 2>/dev/null)', not $fm"
+  set_portal "$fm" || fail "could not point open and save dialogs at $fm"
+  ensure_bindings || fail "could not point SUPER+SHIFT+F at the file manager"
+  echo "File manager is now: $fm"
+  if ! no_session && busctl --user status org.freedesktop.FileManager1 >/dev/null 2>&1; then
+    echo "A file manager already running keeps Show in folder until it is closed."
+  fi
+}
+
+open_fm() {
+  local dir=""
+  [[ ${1:-} == --cwd ]] && dir=$(omarchy-cmd-terminal-cwd 2>/dev/null || printf '%s' "$HOME")
+  case $(current) in
+    nautilus)
+      if [[ -n $dir ]]; then
+        exec setsid uwsm-app -- nautilus --new-window "$dir"
+      else
+        exec setsid uwsm-app -- nautilus --new-window
+      fi ;;
+    *)
+      if [[ -n $dir ]]; then exec omarchy-launch-files-cwd; else exec omarchy-launch-files; fi ;;
+  esac
+}
+
+status() {
+  local fm folders exec chooser keys text
+  fm=$(current)
+  folders=$(xdg-mime query default inode/directory 2>/dev/null) || folders=""
+  if text=$(read_file "$DBUS_OVERRIDE" 2>/dev/null); then
+    exec=$(sed -n 's/^Exec=//p' <<<"$text" | head -1)
+  else
+    exec=$(read_file "$PACKAGED_SERVICE" 2>/dev/null | sed -n 's/^Exec=//p' | head -1) || exec=""
+  fi
+  chooser=$(read_file "$PORTALS" 2>/dev/null | sed -n 's/^org\.freedesktop\.impl\.portal\.FileChooser=//p' | head -1) || chooser=""
+  keys=omarchy
+  if text=$(read_file "$BINDINGS" 2>/dev/null) && grep -qxF -- "$MARK_BEGIN" <<<"$text"; then
+    keys=managed
+  fi
+  if [[ ${1:-} == --json ]]; then
+    jq -cn --arg choice "$fm" --arg folders "$folders" --arg show "$exec" --arg chooser "$chooser" \
+      --arg keys "$keys" --argjson folio "$(installed folio && echo true || echo false)" \
+      --argjson nautilus "$(installed nautilus && echo true || echo false)" \
+      --arg want "$(desktop_for "$fm")" --arg portal "$(portal_value "$fm")" '
+      { choice: $choice, installed: { folio: $folio, nautilus: $nautilus },
+        folders: $folders, showInFolder: $show, fileChooser: $chooser, keys: $keys,
+        inStep: ($folders == $want and ($show | startswith("/usr/bin/" + $choice))
+                 and ($chooser == "" or $chooser == $portal)) }'
+    return
+  fi
+  echo "choice:          $fm"
+  echo "folio:           $(installed folio && echo installed || echo 'not installed')"
+  echo "nautilus:        $(installed nautilus && echo installed || echo 'not installed')"
+  echo "folders open in: ${folders:-unknown}"
+  echo "Show in folder:  ${exec:-unknown}"
+  echo "file chooser:    ${chooser:-portal default}"
+  echo "keybindings:     $([[ $keys == managed ]] && echo 'follow the choice' || echo "Omarchy's default (Folio)")"
+}
+
+case ${1:-} in
+  status) status "${2:-}" ;;
+  use) use "${2:-}" ;;
+  open) open_fm "${2:-}" ;;
+  forget-keys) forget_keys ;;
+  *) echo "Usage: hyprchroma file-manager (status [--json] | use folio|nautilus | open [--cwd])" >&2; exit 2 ;;
+esac

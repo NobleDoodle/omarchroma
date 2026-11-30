@@ -360,6 +360,81 @@ Panel {
       root.bar.shell.updateEntryInline(root.moduleName, entry)
   }
 
+  // File manager (Settings): Folio or Nautilus, as filemanager-switch picks
+  // it -- folders, Show in folder, open and save dialogs and SUPER+SHIFT+F all
+  // follow. lib/hyprchroma-filemanager does the work; one not installed is
+  // offered in a terminal, where pacman can ask for the password.
+  property var fileManager: ({})
+  property string fileManagerError: ""
+  readonly property string fileManagerChoice: fileManager.choice === "nautilus" ? "nautilus" : "folio"
+  function fileManagerInstalled(name) {
+    var installed = root.fileManager.installed || {}
+    return installed[name] === true
+  }
+  function setFileManager(name) {
+    if (fileManagerProcess.running || fileManagerInstallProcess.running) return
+    if (root.fileManager.installed !== undefined && !root.fileManagerInstalled(name)) {
+      fileManagerInstallProcess.command = [ "omarchy", "launch", "floating", "terminal", "with", "presentation",
+        root.setupScript, "--file-manager", name ]
+      root.close()
+      fileManagerInstallProcess.running = true
+      return
+    }
+    if (name === root.fileManagerChoice && root.fileManager.inStep === true) return
+    root.fileManagerError = ""
+    fileManagerProcess.command = [ "/usr/bin/hyprchroma", "file-manager", "use", name ]
+    fileManagerProcess.running = true
+  }
+  function toggleFileManager() {
+    root.setFileManager(root.fileManagerChoice === "folio" ? "nautilus" : "folio")
+  }
+  function fileManagerSummary() {
+    var status = root.fileManager
+    if (status.choice === undefined) return ""
+    if (status.inStep !== true)
+      return "Not everything opens it yet: choose it again to point the rest at it"
+    return "Folders, Show in folder, open and save dialogs"
+      + (status.keys === "managed" ? " and Super+Shift+F" : "") + " use it"
+  }
+
+  Process {
+    id: fileManagerStatusProcess
+    command: [ "/usr/bin/hyprchroma", "file-manager", "status", "--json" ]
+    environment: ({ PATH: root.trustedPath })
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        try {
+          var data = JSON.parse(String(text || ""))
+          if (data && typeof data === "object" && !Array.isArray(data)) root.fileManager = data
+        } catch (error) {
+          // Not installed yet, or an older service: the section says nothing.
+        }
+      }
+    }
+  }
+
+  Process {
+    id: fileManagerProcess
+    environment: ({ PATH: root.trustedPath })
+    stderr: StdioCollector {
+      id: fileManagerStderr
+      waitForEnd: true
+    }
+    onExited: function(code) {
+      var lines = String(fileManagerStderr.text || "").trim().split("\n")
+      root.fileManagerError = code === 0 ? ""
+        : lines[lines.length - 1].replace(/^hyprchroma file-manager: /, "").slice(0, 160)
+      fileManagerStatusProcess.running = true
+    }
+  }
+
+  Process {
+    id: fileManagerInstallProcess
+    environment: ({ PATH: root.trustedPath })
+    onExited: fileManagerStatusProcess.running = true
+  }
+
   function toggleBarAlert() {
     root.setBarAlert(!root.barAlert)
   }
@@ -470,6 +545,8 @@ Panel {
   // Settings is a view of its own, on "s" with a gear, apart from the list of
   // windows to close on "/": each is the whole panel body while showing.
   property bool settingsOpen: false
+  // What the file manager section shows is asked for each time it opens.
+  onSettingsOpenChanged: if (root.settingsOpen && root.dependencyPresent) fileManagerStatusProcess.running = true
 
   // What happens once a theme change leaves applications on the old theme:
   // open the confirmation on its own ("confirm"), or nothing, leaving the
@@ -963,11 +1040,13 @@ Panel {
       if (key === "d") root.dismissStale()
       return
     }
-    // Settings: c flips the restart mode, b the bar alert, u opens the
-    // uninstaller, and a digit removes or adds back the framework beside it.
+    // Settings: c flips the restart mode, b the bar alert, f the file manager,
+    // u opens the uninstaller, and a digit removes or adds back the framework
+    // beside it.
     if (root.settingsOpen) {
       if (key === "c") { root.toggleRestartMode(); return }
       if (key === "b") { root.toggleBarAlert(); return }
+      if (key === "f") { root.toggleFileManager(); return }
       if (key === "u") { root.openUninstall(); return }
       var back = parseInt(key, 10) - 1
       if (back >= 0 && back < root.settingsFrameworks.length) {
@@ -1680,6 +1759,45 @@ Panel {
               anchors.verticalCenter: parent.verticalCenter
               onToggled: root.toggleBarAlert()
             }
+          }
+
+          // File manager: Folio or Nautilus. Choosing one not installed opens
+          // its install in a terminal; the line under it says what follows.
+          Text {
+            visible: root.fileManager.choice !== undefined
+            text: "File manager  (f)"
+            color: Commons.Color.muted
+            font.family: root.bar ? root.bar.fontFamily : Style.font.family
+            font.pixelSize: Style.font.caption
+            topPadding: Style.space(8)
+          }
+
+          ButtonGroup {
+            visible: root.fileManager.choice !== undefined
+            width: settings.width
+            value: root.fileManagerChoice
+            foreground: root.bar ? root.bar.foreground : Commons.Color.popups.text
+            fontFamily: root.bar ? root.bar.fontFamily : Style.font.family
+            focusable: false
+            options: [
+              { value: "folio", label: "Folio" + (root.fileManagerInstalled("folio") ? "" : " (not installed)"),
+                tooltip: root.fileManagerInstalled("folio") ? "Omarchy's own file manager" : "Not installed: choose it to install it" },
+              { value: "nautilus", label: "Nautilus" + (root.fileManagerInstalled("nautilus") ? "" : " (not installed)"),
+                tooltip: root.fileManagerInstalled("nautilus") ? "GNOME Files" : "Not installed: choose it to install it" }
+            ]
+            onChanged: function(value) { root.setFileManager(value) }
+          }
+
+          Text {
+            readonly property string problem: root.fileManagerError
+            visible: root.fileManager.choice !== undefined && (fileManagerProcess.running || problem !== "" || root.fileManagerSummary() !== "")
+            width: settings.width
+            text: fileManagerProcess.running ? "Switching..." : (problem !== "" ? problem : root.fileManagerSummary())
+            textFormat: Text.PlainText
+            color: problem !== "" && !fileManagerProcess.running ? (root.bar ? root.bar.urgent : Commons.Color.urgent) : Commons.Color.muted
+            font.family: root.bar ? root.bar.fontFamily : Style.font.family
+            font.pixelSize: Style.font.caption
+            wrapMode: Text.WordWrap
           }
 
           Text {

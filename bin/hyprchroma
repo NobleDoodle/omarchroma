@@ -493,6 +493,13 @@ PY
       report-stale-apps --since-last-sync --record >/dev/null 2>&1 || true
     exit 0
     ;;
+  file-manager)
+    # Folio or Nautilus, and everything that opens a file manager pointed at
+    # it: lib/hyprchroma-filemanager. Nothing here needs sudo; installing one
+    # is setup's (hyprchroma-setup --file-manager).
+    shift
+    exec "$HYPRCHROMA_LIB/hyprchroma-filemanager" "$@"
+    ;;
   icons)
     # The Icons framework's own controls, for the panel: which set, whether
     # missing app icons get covers, and where folders take their color. A
@@ -562,6 +569,7 @@ Usage: hyprchroma [--target=gtk|qt-kde|dark-reader|pear|flatpak|browsers|thunder
        hyprchroma install-hooks    place the Omarchy theme and font hooks
        hyprchroma framework (list|remove <target>|restore <target>)
        hyprchroma icons (status|folders [mode|next]|set reversal|yaru|adwaita|covers on|off|apply)
+       hyprchroma file-manager (status [--json]|use folio|nautilus|open [--cwd])
        hyprchroma palette [--all|--capture|--template|--source]
        hyprchroma stale-apps       list apps still showing the old theme, and their windows
        hyprchroma restart-stale [--notify]   close and relaunch every one of them
@@ -712,6 +720,7 @@ command -v python3 >/dev/null || fail "python3 is not available"
 [[ -x "$HYPRCHROMA_LIB/hyprchroma-dark-reader" ]] || fail "Dark Reader helper is missing"
 [[ -x "$HYPRCHROMA_LIB/hyprchroma-state" ]] || fail "state helper is missing"
 [[ -x "$HYPRCHROMA_LIB/hyprchroma-icons" ]] || fail "icons helper is missing"
+[[ -x "$HYPRCHROMA_LIB/hyprchroma-filemanager" ]] || fail "file manager helper is missing"
 
 
 # The frameworks' switches, read once per run -- after the lock, so a toggle

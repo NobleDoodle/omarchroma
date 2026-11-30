@@ -289,6 +289,15 @@ then lists what it removes and asks once more:
 STEP
     if ask "Remove the hyprchroma package"; then
       ensure_restored
+      # SUPER+SHIFT+F, if Omarchroma's file manager choice set it, runs
+      # hyprchroma: that block goes with it, and the keys go back to Omarchy's
+      # own (Folio). The file manager choice itself -- folders, Show in folder,
+      # dialogs -- needs nothing of Omarchroma's, so it stays as it is.
+      if grep -qs 'hyprchroma file-manager open' "${XDG_CONFIG_HOME:-$HOME/.config}/hypr/bindings.lua"; then
+        hyprchroma file-manager forget-keys &&
+          note "Super+Shift+F opens Omarchy's own file manager again." ||
+          note "Could not take Omarchroma's file manager keys out of hypr/bindings.lua."
+      fi
       run_sudo pacman -R hyprchroma || note "pacman did not finish; you can run the command above later."
     else
       note "Skipped; the package stays installed."

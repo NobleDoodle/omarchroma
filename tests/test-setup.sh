@@ -74,7 +74,7 @@ chk "the keep-alive loop actually starts" \
 chk "a second sudo call does not start a second loop" \
   "$(grep -c 'still the same loop: yes' <<<"$keepalive_out")" "1"
 chk "every pacman -S goes through it" \
-  "$(grep -c '^ *run_sudo pacman -S --needed' $S)" "4"
+  "$(grep -c '^ *run_sudo pacman -S --needed' $S)" "5"
 chk "and the build warms the credential explicitly, in case neither did" \
   "$(grep -c '^run_sudo -v' $S)" "1"
 chk "the keep-alive is torn down on exit alongside the build directory" \
@@ -252,8 +252,8 @@ chk "the restart command is never executed automatically" \
 
 # --- the panel hands off to it -------------------------------------------
 chk "the panel runs the setup script" "$(grep -c 'bin/hyprchroma-setup' Panel.qml)" "1"
-chk "in a terminal the user can see (Install, Uninstall, Reversal, Yaru)" \
-  "$(grep -c 'launch", "floating", "terminal", "with", "presentation"' Panel.qml)" "4"
+chk "in a terminal the user can see (Install, Uninstall, Reversal, Yaru, a file manager)" \
+  "$(grep -c 'launch", "floating", "terminal", "with", "presentation"' Panel.qml)" "5"
 # The panel's comment mentions makepkg to explain why a terminal is needed;
 # what it must not contain is a build command.
 chk "the panel embeds no build command of its own" \

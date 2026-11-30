@@ -75,6 +75,8 @@ EOF
 printf '#!/usr/bin/env bash\n"%s/lib/stub-writer" icons && echo "icons summary"\n' "$T" > "$T/lib/hyprchroma-icons"
 printf '#!/usr/bin/env bash\nexec "%s/lib/stub-writer" gtk\n' "$T" > "$T/lib/sync-gtk-theme"
 printf '#!/usr/bin/env bash\nexec "%s/lib/stub-writer" qt-kde\n' "$T" > "$T/lib/sync-qt-kde-theme"
+# The file manager helper is never part of a sync; it only has to be there.
+printf '#!/usr/bin/env bash\nexit 0\n' > "$T/lib/hyprchroma-filemanager"
 chmod +x "$T"/lib/*
 
 sync_() { : > "$LOG"; "$T/bin/hyprchroma" --force "$@" >"$ROOT/out" 2>"$ROOT/err"; echo $? > "$ROOT/rc"; }

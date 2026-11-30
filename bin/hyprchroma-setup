@@ -491,6 +491,49 @@ WHY
   exit 0
 fi
 
+# From the panel's Settings: install Folio or Nautilus, then make it the file
+# manager. Both ship the session bus's FileManager1 service file, so pacman
+# refuses one beside the other; --overwrite lets it take that one path, after
+# which both own it and upgrade normally. Which of them answers is decided by
+# Omarchroma's override in ~/.local/share/dbus-1/services, not by that file.
+FILEMANAGER_SERVICE=/usr/share/dbus-1/services/org.freedesktop.FileManager1.service
+if [[ ${1:-} == --file-manager ]]; then
+  case ${2:-} in
+    folio) fm=folio fm_label=Folio ;;
+    nautilus) fm=nautilus fm_label=Nautilus ;;
+    *) say "Usage: hyprchroma-setup --file-manager folio|nautilus"; exit 2 ;;
+  esac
+  head2 "File manager: $fm_label"
+  if pacman -Qq "$fm" &>/dev/null; then
+    note "$fm_label is already installed."
+  else
+    cat <<WHY
+Why this is asked: you chose $fm_label as your file manager in Omarchroma, and it
+is not installed. It comes from the official repositories (Folio from
+Omarchy's). Folio and Nautilus both ship $FILEMANAGER_SERVICE,
+so pacman is told it may take that one file over; nothing else is overwritten.
+Your password is asked for first (sudo); pacman then shows the package and
+asks once more:
+WHY
+    say "  sudo pacman -S --needed --overwrite $FILEMANAGER_SERVICE $fm"
+    say "Removing it later:  sudo pacman -R $fm"
+    say ""
+    if ask "Install $fm_label now"; then
+      run_sudo pacman -S --needed --overwrite "$FILEMANAGER_SERVICE" "$fm" ||
+        note "pacman did not finish; nothing else was changed."
+    else
+      note "Skipped; nothing was downloaded."
+    fi
+  fi
+  if pacman -Qq "$fm" &>/dev/null; then
+    hyprchroma file-manager use "$fm" ||
+      note "$fm_label is installed; choose it in Omarchroma's Settings (f)."
+  fi
+  say ""
+  read -r -p "Press return to close this window. "
+  exit 0
+fi
+
 # Checked before a single question is asked, not alongside the optional
 # frameworks' dependencies below: jq is what the Dark Reader check right
 # after that question reads its answer with, and python is what every helper
