@@ -90,7 +90,7 @@ chk "pacman is only asked to sync named packages, or install the checked build" 
 # --overwrite only for a file manager, Folio or Nautilus by name, and only for
 # the one service file both of them ship.
 chk "...where --overwrite names only the FileManager1 service file, for Folio or Nautilus" \
-  "$(code bin/hyprchroma-setup | grep -c 'run_sudo pacman -S --needed --overwrite "$FILEMANAGER_SERVICE" "$fm"'),$(grep -c '^FILEMANAGER_SERVICE=/usr/share/dbus-1/services/org.freedesktop.FileManager1.service$' bin/hyprchroma-setup),$(sed -n '/^if \[\[ ${1:-} == --file-manager \]\]; then$/,/^fi$/p' bin/hyprchroma-setup | grep -cE '^    (folio|nautilus)\) fm=(folio|nautilus) fm_label=')" "1,1,2"
+  "$(code bin/hyprchroma-setup | grep -c 'run_sudo pacman -S --needed --overwrite "$FILEMANAGER_SERVICE" "$fm"'),$(grep -c '^FILEMANAGER_SERVICE=/usr/share/dbus-1/services/org.freedesktop.FileManager1.service$' bin/hyprchroma-setup),$(grep -c '^    folio|nautilus) fm=$2 ;;$' bin/hyprchroma-setup),$(grep -cE '^    [0-9*]\) want_fm=(folio|nautilus) ;;$' bin/hyprchroma-setup),$(code bin/hyprchroma-setup | grep -oE 'offer_file_manager "\$[a-z_]+"' | sort -u | paste -sd' ')" "1,1,1,2,offer_file_manager \"\$fm\" offer_file_manager \"\$want_fm\""
 chk "...and every -U installs the package that was just checked" \
   "$(code bin/hyprchroma-setup | grep -E 'run_sudo pacman -U' | grep -vc '"\$built_package"')" "0"
 chk "...Reversal's name is fixed, and nothing else is built from the AUR" \

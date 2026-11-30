@@ -361,3 +361,33 @@ chk "on 4.6, after the build, it is recorded off, which puts back KDE's files" \
   "$(grep -c '^  hyprchroma --target=qt-kde --set-enabled=false --quiet ||$' $S),$(grep -c 'set-enabled=true' <(grep 'qt-kde' $S)),$(awk '/"\$here\/packaging" makepkg/{seen=1} /hyprchroma --target=qt-kde --set-enabled=false/{print (seen?"after":"before")}' $S)" "1,0,after"
 rm -rf "$qt_home"
 rm -f "$RUN" "$RUN46"
+
+# --- the file manager, chosen at install ---------------------------------------
+# Folio is made present (Omarchy 4.6) and Nautilus absent, whatever this
+# machine has, so the question and the install offer both show. Every
+# framework at once, so the question follows the restart question directly.
+fm_probe=$(as_omarchy false)
+sed -i -e 's|\[\[ -x /usr/bin/folio \]\]|true|' -e 's|pacman -Qq nautilus &>/dev/null|false|' \
+  -e 's|  pacman -Qq "\$fm" &>/dev/null && return 0|  [[ $fm == folio ]] \&\& return 0|' \
+  -e 's|^  pacman -Qq "\$fm" &>/dev/null$|  [[ $fm == folio ]]|' "$fm_probe"
+fm_home=$(mktemp -d)
+fm_run(){ ( unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_CACHE_HOME
+            export HOME=$fm_home
+            printf "$1" | timeout 30 ./$fm_probe 2>&1 ) | sed 's/\x1b\[[0-9;]*m//g'; }
+fm_out=$(fm_run '\ny\nn\n\nn\nno\nno\nno\nno\nno\n')
+chk "setup asks which file manager, even with every framework switched on" \
+  "$(grep -c '^File manager$' <<<"$fm_out"),$(grep -c '  1) Folio     ' <<<"$fm_out"),$(grep -c '  2) Nautilus  ' <<<"$fm_out")" "1,1,1"
+chk "...saying Folio is new, Nautilus can stay and is themed, and Settings can change it later" \
+  "$(grep -c "Folio is Omarchy's new file manager. You can keep Nautilus" <<<"$fm_out"),$(grep -c "Omarchroma keeps it in your theme's colors" <<<"$fm_out"),$(grep -c 'Omarchroma panel (Settings,' <<<"$fm_out")" "1,1,1"
+chk "...what the choice controls" \
+  "$(grep -c 'opens your folders, answers "Show in folder" in other' <<<"$fm_out")" "1"
+chk "...and what is in use now, which return keeps" "$(grep -c '^In use now: Folio$' <<<"$fm_out")" "1"
+chk "return, with Folio in use, offers no install" "$(grep -c '^Install Nautilus$' <<<"$fm_out")" "0"
+fm_out=$(fm_run '\ny\nn\n2\nn\nno\nno\nno\nno\nno\n')
+chk "Nautilus, not installed, is offered for install before the build, and declining keeps the file manager" \
+  "$(grep -c '^Install Nautilus$' <<<"$fm_out"),$(grep -c 'Skipped; nothing was downloaded.' <<<"$fm_out"),$(grep -c 'The file manager stays Folio' <<<"$fm_out")" "1,1,1"
+chk "...said as it is not installed, in the list" "$(grep -c 'Nautilus  GNOME Files; Omarchroma themes it (installed if you choose it)' <<<"$fm_out")" "1"
+chk "the choice is applied after the build, and only when it changes something" \
+  "$(awk '/"\$here\/packaging" makepkg/{seen=1} /hyprchroma file-manager use "\$want_fm"/{print (seen?"after":"before")}' $S),$(grep -c "jq -e --arg fm \"\$want_fm\" '.choice == \$fm and .inStep == true'" $S)" "after,1"
+chk "before Omarchy 4.6, with no Folio, it is not asked" "$(grep -c '^if \[\[ -x /usr/bin/folio \]\]; then$' $S)" "1"
+rm -rf "$fm_home"; rm -f "$fm_probe"

@@ -491,43 +491,53 @@ WHY
   exit 0
 fi
 
-# From the panel's Settings: install Folio or Nautilus, then make it the file
-# manager. Both ship the session bus's FileManager1 service file, so pacman
+# --- the file manager ---------------------------------------------------------
+# Folio or Nautilus, chosen here at install or later in the panel's Settings
+# (f); lib/hyprchroma-filemanager points everything that opens a file manager
+# at it. Both ship the session bus's FileManager1 service file, so pacman
 # refuses one beside the other; --overwrite lets it take that one path, after
 # which both own it and upgrade normally. Which of them answers is decided by
 # Omarchroma's override in ~/.local/share/dbus-1/services, not by that file.
 FILEMANAGER_SERVICE=/usr/share/dbus-1/services/org.freedesktop.FileManager1.service
-if [[ ${1:-} == --file-manager ]]; then
-  case ${2:-} in
-    folio) fm=folio fm_label=Folio ;;
-    nautilus) fm=nautilus fm_label=Nautilus ;;
-    *) say "Usage: hyprchroma-setup --file-manager folio|nautilus"; exit 2 ;;
-  esac
-  head2 "File manager: $fm_label"
-  if pacman -Qq "$fm" &>/dev/null; then
-    note "$fm_label is already installed."
-  else
-    cat <<WHY
-Why this is asked: you chose $fm_label as your file manager in Omarchroma, and it
-is not installed. It comes from the official repositories (Folio from
-Omarchy's). Folio and Nautilus both ship $FILEMANAGER_SERVICE,
+fm_label() { case $1 in nautilus) echo Nautilus ;; *) echo Folio ;; esac; }
+
+# Install Folio or Nautilus if it is not there, saying why first and asking.
+# True once it is installed.
+offer_file_manager() {
+  local fm=$1 label
+  label=$(fm_label "$fm")
+  pacman -Qq "$fm" &>/dev/null && return 0
+  head2 "Install $label"
+  cat <<WHY
+Why this is asked: you chose $label as your file manager, and it is not
+installed. It comes from the official repositories (Folio from Omarchy's).
+Folio and Nautilus both ship $FILEMANAGER_SERVICE,
 so pacman is told it may take that one file over; nothing else is overwritten.
 Your password is asked for first (sudo); pacman then shows the package and
 asks once more:
 WHY
-    say "  sudo pacman -S --needed --overwrite $FILEMANAGER_SERVICE $fm"
-    say "Removing it later:  sudo pacman -R $fm"
-    say ""
-    if ask "Install $fm_label now"; then
-      run_sudo pacman -S --needed --overwrite "$FILEMANAGER_SERVICE" "$fm" ||
-        note "pacman did not finish; nothing else was changed."
-    else
-      note "Skipped; nothing was downloaded."
-    fi
+  say "  sudo pacman -S --needed --overwrite $FILEMANAGER_SERVICE $fm"
+  say "Removing it later:  sudo pacman -R $fm"
+  say ""
+  if ask "Install $label now"; then
+    run_sudo pacman -S --needed --overwrite "$FILEMANAGER_SERVICE" "$fm" ||
+      note "pacman did not finish; nothing else was changed."
+  else
+    note "Skipped; nothing was downloaded."
   fi
-  if pacman -Qq "$fm" &>/dev/null; then
+  pacman -Qq "$fm" &>/dev/null
+}
+
+# From the panel's Settings: install one, then make it the file manager.
+if [[ ${1:-} == --file-manager ]]; then
+  case ${2:-} in
+    folio|nautilus) fm=$2 ;;
+    *) say "Usage: hyprchroma-setup --file-manager folio|nautilus"; exit 2 ;;
+  esac
+  if offer_file_manager "$fm"; then
+    note "$(fm_label "$fm") is installed."
     hyprchroma file-manager use "$fm" ||
-      note "$fm_label is installed; choose it in Omarchroma's Settings (f)."
+      note "Choose it in Omarchroma's Settings (f)."
   fi
   say ""
   read -r -p "Press return to close this window. "
@@ -822,6 +832,43 @@ if ask "Show the restart list after each theme change" "$restart_default"; then
   want_restart=confirm
 fi
 
+# --- the file manager ---------------------------------------------------------
+# Only where there is a choice: Folio is Omarchy's from 4.6, and before it
+# Nautilus simply is the file manager. Asked whichever way the frameworks were
+# answered: it is a choice of app, not something to theme. Return keeps what
+# is in use now; nothing changes until after the build, and only if the answer
+# differs from what everything already points at.
+want_fm=""
+if [[ -x /usr/bin/folio ]]; then
+  fm_status=$("$here/lib/hyprchroma-filemanager" status --json 2>/dev/null || echo '{}')
+  fm_now=$(jq -r '.choice // "folio"' <<<"$fm_status" 2>/dev/null || echo folio)
+  [[ $fm_now == nautilus ]] || fm_now=folio
+  head2 "File manager"
+  cat <<'FM'
+Folio is Omarchy's new file manager. You can keep Nautilus if you prefer it:
+Omarchroma keeps it in your theme's colors, as it does every GTK app. Or
+change to Folio, here or any time later in the Omarchroma panel (Settings,
+then f).
+
+The one you choose opens your folders, answers "Show in folder" in other
+apps, draws open and save dialogs, and opens on Super+Shift+F.
+FM
+  say ""
+  say "  1) Folio     Omarchy's own: quiet, keyboard-first, follows the theme"
+  if pacman -Qq nautilus &>/dev/null; then
+    say "  2) Nautilus  GNOME Files; Omarchroma themes it"
+  else
+    say "  2) Nautilus  GNOME Files; Omarchroma themes it (installed if you choose it)"
+  fi
+  note "In use now: $(fm_label "$fm_now")"
+  fm_default=1; [[ $fm_now == nautilus ]] && fm_default=2
+  read -r -p "File manager [$fm_default]: " fm_choice
+  case ${fm_choice:-$fm_default} in
+    2) want_fm=nautilus ;;
+    *) want_fm=folio ;;
+  esac
+fi
+
 # --- Reversal ---------------------------------------------------------------
 # Ahead of the dependency check: without Reversal, Icons uses Yaru or Adwaita,
 # and Yaru has packages of its own to check for.
@@ -880,6 +927,13 @@ if (( ${#missing[@]} )); then
   fi
 else
   note "Everything needed is already installed."
+fi
+
+# The file manager chosen above, if it is not installed yet. Declined, the
+# file manager stays as it is.
+if [[ -n $want_fm ]] && ! offer_file_manager "$want_fm"; then
+  note "The file manager stays $(fm_label "$fm_now"); Settings (f) can change it later."
+  want_fm=$fm_now
 fi
 
 # Pear Desktop is themed once it is installed; setup does not install it. It
@@ -1021,6 +1075,13 @@ if [[ $want_icons == yes ]]; then
     note "Could not switch Icons on; the panel can do it: open Icons, then press i."
 else
   hyprchroma framework remove icons
+fi
+# Pointed at only when that is not already so: folders, Show in folder, the
+# dialogs and the keys. A choice already in step is left as it is.
+if [[ -n $want_fm ]] &&
+   ! jq -e --arg fm "$want_fm" '.choice == $fm and .inStep == true' <<<"$fm_status" >/dev/null 2>&1; then
+  hyprchroma file-manager use "$want_fm" >/dev/null ||
+    note "Could not make $(fm_label "$want_fm") the file manager; Settings (f) can."
 fi
 hyprchroma --restart-mode="$want_restart" >/dev/null ||
   note "Could not save the restart setting; it can be set in the panel: press s."
