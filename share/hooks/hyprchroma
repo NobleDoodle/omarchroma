@@ -77,6 +77,22 @@ hand_off() {
   exit 0
 }
 
+# Omarchy 4.6 sets GTK's icon theme to plain Adwaita at every theme change,
+# just before this hook runs. Icons puts its own back, but only when the sync
+# it starts is done, seconds later, and GTK apps showed stock Adwaita folders
+# until then. The name goes back here at once; the sync redraws the folders in
+# the new theme's colors and has running apps repaint them after. Only where
+# Icons is on and its theme exists, so nothing else is ever named.
+restore_icon_theme() {
+  local settings=${XDG_STATE_HOME:-$HOME/.local/state}/hyprchroma/settings.json
+  [[ -f $settings && ! -L $settings ]] || return 0
+  [[ $(timeout 2 jq -r '.frameworks.icons // false' "$settings" 2>/dev/null) == true ]] || return 0
+  [[ -f $HOME/.icons/Omarchroma-Icons/index.theme ]] || return 0
+  [[ $(timeout 2 gsettings get org.gnome.desktop.interface icon-theme 2>/dev/null) == "'Omarchroma-Icons'" ]] && return 0
+  timeout 2 gsettings set org.gnome.desktop.interface icon-theme Omarchroma-Icons 2>/dev/null || true
+}
+
+restore_icon_theme
 hand_off
 # Theme changes stay quiet; synchronization errors share a session budget.
 exec /usr/bin/hyprchroma --force --quiet

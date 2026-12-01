@@ -3,6 +3,7 @@
 # any other file there is the user's own, and is moved into the state folder
 # rather than overwritten. Each release that changes the hook adds its hash
 # (tests/test-hook-preserve.sh checks the shipped hook is listed).
+11132ecc1e5d41fcd3b949b50facf19774b53be5b6f250c163e55b999b7acac4
 2bb2fb1bea32b2f8f657355d4a991c24f5dda0744cb9dc9ea9ccd7a43eb538ef
 3e82030c0fb44ba9f969c5b45dcebf61f878196f7353b82fc67f30c9d7122e5e
 4bde37ad17c68a8aa9a11cb82696eb037c86d8c6444341647b59cce44662138c

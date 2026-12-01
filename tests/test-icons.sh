@@ -318,6 +318,15 @@ for mode in ("background", "border"):
     cli("folders", mode)
     want = ic.sidebar_highlight("tokyo-night") if mode == "background" else ic.border_color("tokyo-night")
     chk(f"the {mode} folder color reaches Adwaita's front", f'fill="{want}"' in (places / "folder.svg").read_text(), True)
+# Running GTK apps repaint only when the icon theme's name changes: the nudge
+# goes through the theme's own second name, never the base set, whose stock
+# folders (blue Adwaita) used to flash at every theme change.
+calls = []
+ic.gsettings_get, ic.gsettings_set = (lambda: calls[-1] if calls else "Omarchroma-Icons"), calls.append
+ic.nudge_gtk()
+chk("the GTK nudge goes through the theme's second name and back, never the base set",
+    calls, ["Omarchroma-Icons-Alt", "Omarchroma-Icons"])
+del ic.gsettings_get, ic.gsettings_set
 chk("switching off puts everything back with Adwaita too", (cli("revert").returncode, (H / ".icons/Omarchroma-Icons").exists()), (0, False))
 chk("...and leaves Adwaita installed", (ADW / "index.theme").is_file(), True)
 
@@ -551,3 +560,13 @@ chk "...while the apply for a changed set of apps, and the panel's, always scan"
 # Qt/KDE, which reads the icons.theme Icons points at its own theme.
 chk "a sync writes GTK, then Icons, then Qt/KDE" \
   "$(awk '/^if \[\[ \( \$target == "all" \|\| \$target == "gtk" \)/{g=NR} /^if \[\[ \( \$target == "all" \|\| \$target == "icons" \)/{i=NR} /^if \[\[ \( \$target == "all" \|\| \$target == "qt-kde" \) \]\] && target_enabled qt-kde; then$/{q=NR} END{print (g < i && i < q) ? "in order" : "out of order"}' "$REPO/bin/hyprchroma")" "in order"
+
+
+# --- the hook puts the icon theme back at once ----------------------------------
+# Omarchy 4.6 sets GTK's to Adwaita just before the hook; waiting for the sync
+# showed stock folders for a moment at every theme change.
+H=$REPO/share/hooks/hyprchroma
+chk "the hook names Omarchroma-Icons again before it hands the sync off" \
+  "$(awk '/^restore_icon_theme$/{r=NR} /^hand_off$/{h=NR} END{print (r && h && r < h) ? "first" : "after"}' "$H")" "first"
+chk "...only with Icons on and its theme built, and only when it is not already named" \
+  "$(sed -n '/^restore_icon_theme() {/,/^}/p' "$H" | grep -cE "frameworks.icons // false|Omarchroma-Icons/index.theme|== \"'Omarchroma-Icons'\" \]\] && return 0")" "3"

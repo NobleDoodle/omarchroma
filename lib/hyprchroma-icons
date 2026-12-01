@@ -2304,11 +2304,14 @@ def gsettings_set(name: str) -> None:
 
 def nudge_gtk() -> None:
     """Running GTK apps reload an icon theme only when its name changes. This one's
-    name never does, so going to the base set for a moment and back is what
-    makes them repaint folders and app icons now."""
-    base = inherited_base()
-    if base and gsettings_get() == THEME_NAME:
-        gsettings_set(base)
+    name never does, so going to another name for a moment and back is what
+    makes them repaint folders and app icons now. The other name is this same
+    theme's second one (QT_ALT_NAME), so they never show another set meanwhile;
+    the base set, which this used to go through, flashed its own folders (stock
+    blue Adwaita) at every theme change."""
+    detour = QT_ALT_NAME if (public_icons() / QT_ALT_NAME).is_symlink() else inherited_base()
+    if detour and gsettings_get() == THEME_NAME:
+        gsettings_set(detour)
     gsettings_set(THEME_NAME)
 
 
