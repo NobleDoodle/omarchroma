@@ -116,36 +116,123 @@ themes_using_reversal() {
     sed 's|.*/themes/\([^/]*\)/icons.theme|\1|' | sort -u | paste -sd, - | sed 's/,/, /g'
 }
 
+# Write stdin atomically via hyprchroma-state when present, else via an inline
+# isolated Python writer using O_NOFOLLOW + descriptor-relative atomic replace.
+write_safe_file() {
+  local path=$1 mode=${2:-644} helper=""
+  if [[ -x /usr/lib/hyprchroma/hyprchroma-state ]]; then
+    helper=/usr/lib/hyprchroma/hyprchroma-state
+  elif [[ -x $here/lib/hyprchroma-state ]]; then
+    helper=$here/lib/hyprchroma-state
+  fi
+  if [[ -n $helper ]]; then
+    "$helper" write-file --path "$path" --mode "$mode"
+    return $?
+  fi
+  /usr/bin/python3 -I - "$path" "$mode" <<'PY'
+import os, stat, sys
+from pathlib import Path
+
+target = Path(os.path.realpath(str(Path(sys.argv[1]).parent))) / Path(sys.argv[1]).name
+mode = int(sys.argv[2], 8) & 0o777
+data = sys.stdin.buffer.read()
+flags = os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC
+uid = os.geteuid()
+fd = os.open("/", flags)
+try:
+    for part in target.parent.parts[1:]:
+        try:
+            nxt = os.open(part, flags | os.O_NOFOLLOW, dir_fd=fd)
+        except FileNotFoundError:
+            os.mkdir(part, 0o700, dir_fd=fd)
+            nxt = os.open(part, flags | os.O_NOFOLLOW, dir_fd=fd)
+        os.close(fd)
+        fd = nxt
+        info = os.fstat(fd)
+        if info.st_uid not in (0, uid) or ((info.st_mode & 0o022) and not (info.st_mode & stat.S_ISVTX)):
+            raise OSError("untrusted parent directory")
+    tmp = None
+    for _ in range(16):
+        cand = f".{target.name}.{os.urandom(8).hex()}.tmp"
+        try:
+            out = os.open(cand, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=fd)
+            tmp = cand
+            break
+        except FileExistsError:
+            continue
+    if tmp is None:
+        raise OSError("could not create temporary file")
+    try:
+        view = memoryview(data)
+        sent = 0
+        while sent < len(view):
+            sent += os.write(out, view[sent:])
+        os.fsync(out)
+        os.fchmod(out, mode)
+    except BaseException:
+        os.close(out)
+        os.unlink(tmp, dir_fd=fd)
+        raise
+    os.close(out)
+    os.replace(tmp, target.name, src_dir_fd=fd, dst_dir_fd=fd)
+    os.fsync(fd)
+finally:
+    os.close(fd)
+PY
+}
+
+# Read at most max_bytes from a regular, non-symlink file with a short timeout.
+read_regular_capped() {
+  local path=$1 limit=${2:-256}
+  [[ -f $path && ! -L $path ]] || return 1
+  timeout 2 head -c "$limit" -- "$path" 2>/dev/null
+}
+
 # Each theme still pointing at Omarchroma-Icons after a restore -- its own
 # setting lost with a deleted settings folder -- goes back to Yaru: an overlay
 # Omarchroma made for a stock theme is removed, so the stock theme's own
 # setting applies again; any other theme gets plain Yaru. Then the current
 # theme's setting is staged and handed to GTK, and the generated theme goes.
 icons_fallback() {
-  local themes=$HOME/.config/omarchy/themes file dir slug fixed=0 staged current own
+  local themes=$HOME/.config/omarchy/themes file dir slug fixed=0 staged current own theme_name_file
   for file in "$themes"/*/icons.theme; do
     [[ -f $file && ! -L $file ]] || continue
-    grep -qx 'Omarchroma-Icons' -- "$file" || continue
+    timeout 2 grep -qx 'Omarchroma-Icons' -- "$file" || continue
     dir=${file%/icons.theme}; slug=${dir##*/}
+    [[ $slug =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] || continue
     if [[ -d /usr/share/omarchy/themes/$slug && $(ls -A -- "$dir") == icons.theme ]]; then
       rm -f -- "$file" && rmdir -- "$dir"
     else
-      printf 'Yaru\n' > "$file"
+      printf 'Yaru\n' | write_safe_file "$file" 644
     fi
     fixed=$((fixed + 1))
   done
   staged=$HOME/.local/state/omarchy/current/theme/icons.theme
-  if [[ -f $staged ]] && grep -qx 'Omarchroma-Icons' -- "$staged"; then
-    current=$(cat -- "$HOME/.local/state/omarchy/current/theme.name" 2>/dev/null)
-    own=$(cat -- "$themes/$current/icons.theme" 2>/dev/null ||
-          cat -- "/usr/share/omarchy/themes/$current/icons.theme" 2>/dev/null || echo Yaru)
-    printf '%s\n' "$own" > "$staged"
+  if [[ -f $staged && ! -L $staged ]] && timeout 2 grep -qx 'Omarchroma-Icons' -- "$staged"; then
+    theme_name_file=$HOME/.local/state/omarchy/current/theme.name
+    current=$(read_regular_capped "$theme_name_file" 128 | tr -d '\r\n' || true)
+    current=${current,,}
+    current=${current// /-}
+    own=""
+    if [[ $current =~ ^[a-z0-9][a-z0-9._-]{0,63}$ ]]; then
+      own=$(read_regular_capped "$themes/$current/icons.theme" 256 ||
+            read_regular_capped "/usr/share/omarchy/themes/$current/icons.theme" 256 || true)
+      own=$(printf '%s' "$own" | tr -d '\r\n')
+    fi
+    [[ $own =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]] || own=Yaru
+    printf '%s\n' "$own" | write_safe_file "$staged" 644
   fi
   if [[ $(gsettings get org.gnome.desktop.interface icon-theme 2>/dev/null) == "'Omarchroma-Icons'" ]]; then
-    gsettings set org.gnome.desktop.interface icon-theme "$(cat -- "$staged" 2>/dev/null || echo Yaru)" 2>/dev/null
+    own=$(read_regular_capped "$staged" 256 | tr -d '\r\n' || true)
+    [[ $own =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]] || own=Yaru
+    gsettings set org.gnome.desktop.interface icon-theme "$own" 2>/dev/null
   fi
   [[ -L $HOME/.local/share/icons/Omarchroma-Icons ]] && rm -f -- "$HOME/.local/share/icons/Omarchroma-Icons"
-  [[ -d $HOME/.icons/Omarchroma-Icons ]] && rm -rf -- "$HOME/.icons/Omarchroma-Icons"
+  if [[ -L $HOME/.icons/Omarchroma-Icons ]]; then
+    rm -f -- "$HOME/.icons/Omarchroma-Icons"
+  elif [[ -d $HOME/.icons/Omarchroma-Icons ]]; then
+    rm -rf -- "$HOME/.icons/Omarchroma-Icons"
+  fi
   (( fixed )) && note "$fixed themes still pointed at Omarchroma's icons with no record of their own; they use Yaru now."
   return 0
 }
@@ -181,6 +268,11 @@ ensure_restored() {
 }
 
 keepalive_pid=""
+finish() {
+  [[ -n $keepalive_pid ]] && kill "$keepalive_pid" 2>/dev/null
+  sudo -k 2>/dev/null
+  return 0
+}
 run_sudo() {
   sudo "$@" || return $?
   if [[ -z $keepalive_pid ]]; then
@@ -191,7 +283,10 @@ run_sudo() {
 }
 
 main() {
-  trap '[[ -n $keepalive_pid ]] && kill "$keepalive_pid" 2>/dev/null' EXIT
+  trap finish EXIT
+  trap 'exit 129' HUP
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
 
   if (( EUID == 0 )); then
     say "Run this as yourself, not as root: it changes files in your home folder."
@@ -293,7 +388,8 @@ STEP
       # hyprchroma: that block goes with it, and the keys go back to Omarchy's
       # own (Folio). The file manager choice itself -- folders, Show in folder,
       # dialogs -- needs nothing of Omarchroma's, so it stays as it is.
-      if grep -qs 'hyprchroma file-manager open' "${XDG_CONFIG_HOME:-$HOME/.config}/hypr/bindings.lua"; then
+      local bindings="${XDG_CONFIG_HOME:-$HOME/.config}/hypr/bindings.lua"
+      if [[ -f $bindings && ! -p $bindings ]] && timeout 2 grep -qs 'hyprchroma file-manager open' -- "$bindings"; then
         hyprchroma file-manager forget-keys &&
           note "Super+Shift+F opens Omarchy's own file manager again." ||
           note "Could not take Omarchroma's file manager keys out of hypr/bindings.lua."

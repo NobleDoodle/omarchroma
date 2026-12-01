@@ -370,12 +370,14 @@ def prepare_lock(path) -> None:
 
 
 def read_json(path):
-    if not path.is_file():
+    text = safe_read(path, 4 << 20)
+    if text is None:
         return {}
     try:
-        return json.loads(path.read_text())
-    except (OSError, json.JSONDecodeError):
+        data = json.loads(text)
+    except (ValueError, RecursionError):
         return {}
+    return data if isinstance(data, dict) else {}
 
 
 UNSAFE_IN_NAME = re.compile(r"[^\w .+-]")
@@ -5310,14 +5312,66 @@ VESKTOP_END = "/* Omarchroma: end */"
 VESKTOP_LIMIT = 1 << 20
 
 
-def vesktop_dirs():
+def resolve_dotfile_link(path):
+    """Resolve path for a native user dotfile.
+
+    A non-symlink is returned as-is. A symlink is followed only when it points
+    to an existing, user-owned regular file inside $HOME (and outside
+    ~/.var/app), so a dotfile manager's link works while dangling links,
+    Flatpak sandboxes, FIFOs and targets outside $HOME are refused."""
+    path = Path(path)
+    if not path.is_symlink():
+        return path
+    home_real = Path(os.path.realpath(str(Path.home())))
+    var_app = home_real / ".var" / "app"
+    try:
+        parent_real = Path(os.path.realpath(str(path.parent)))
+        if parent_real == var_app or parent_real.is_relative_to(var_app):
+            return None
+        real = Path(os.path.realpath(str(path)))
+    except OSError:
+        return None
+    if real == home_real or not real.is_relative_to(home_real):
+        return None
+    if real == var_app or real.is_relative_to(var_app):
+        return None
+    try:
+        descriptor = open_dir(real.parent)
+    except OSError:
+        return None
+    try:
+        info = os.stat(real.name, dir_fd=descriptor, follow_symlinks=False)
+    except OSError:
+        return None
+    finally:
+        os.close(descriptor)
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid():
+        return None
+    return real
+
+
+def vesktop_targets():
     """Vesktop's configuration folders that it has made: the package's, and the
-    Flatpak's. One never started has none, and nothing is made for it."""
+    Flatpak's. One never started has none, and nothing is made for it.
+
+    Returns a list of (label_path, flatpak_anchor_or_None) pairs. Flatpak
+    folders live under ~/.var/app/dev.vencord.Vesktop and are opened relative
+    to that anchor with O_NOFOLLOW at every component."""
     config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+    home_real = Path(os.path.realpath(str(Path.home())))
+    var_app = home_real / ".var" / "app"
     found = []
-    for directory in (config / "vesktop", Path.home() / ".var/app/dev.vencord.Vesktop/config/vesktop"):
-        if (directory / "settings").is_dir():
-            found.append(directory)
+    native = config / "vesktop"
+    if (native / "settings").is_dir():
+        settings_real = Path(os.path.realpath(str(native / "settings")))
+        if settings_real != var_app and not settings_real.is_relative_to(var_app):
+            found.append((native, None))
+    flatpak_anchor = Path.home() / ".var/app/dev.vencord.Vesktop"
+    try:
+        os.lstat(flatpak_anchor / "config" / "vesktop" / "settings")
+        found.append((flatpak_anchor / "config" / "vesktop", flatpak_anchor))
+    except OSError:
+        pass
     return found
 
 
@@ -5342,11 +5396,87 @@ def strip_vesktop_block(text):
     return "\n".join(keep), True
 
 
+def _sync_vesktop_flatpak(directory, anchor, block, revert):
+    path = directory / "settings" / "quickCss.css"
+    try:
+        dir_fd = open_beneath(os.path.realpath(str(anchor)), ("config", "vesktop", "settings"))
+    except OSError:
+        return False, f"could not safely open {directory / 'settings'}"
+    try:
+        info = lstat_at(dir_fd, "quickCss.css")
+        if info is not None and not stat.S_ISREG(info.st_mode):
+            return False, f"{path} is not a regular file; left alone"
+        text = read_at(dir_fd, "quickCss.css", VESKTOP_LIMIT) if info is not None else ""
+        if text is None:
+            return False, f"{path} could not be read, or is over 1 MiB; left alone"
+        rest, had = strip_vesktop_block(text)
+        if rest is None:
+            return False, "its QuickCSS has a broken Omarchroma block; fix or remove its marker lines"
+        if revert:
+            if had:
+                atomic_write_at(dir_fd, "quickCss.css", rest.encode())
+            return True, None
+        new = (VESKTOP_BEGIN + "\n" + block.strip("\n") + "\n" + VESKTOP_END + "\n\n"
+               + rest.lstrip("\n")).rstrip("\n") + "\n"
+        if new != text:
+            atomic_write_at(dir_fd, "quickCss.css", new.encode(), None if info is not None else 0o644)
+        raw = read_at(dir_fd, "settings.json", VESKTOP_LIMIT)
+        try:
+            settings = json.loads(raw) if raw is not None else {}
+        except (ValueError, RecursionError):
+            settings = {}
+        if isinstance(settings, dict) and settings.get("useQuickCss") is False:
+            return True, "QuickCSS is switched off in Vesktop; switch it on to see the theme"
+        return True, None
+    finally:
+        os.close(dir_fd)
+
+
+def _sync_vesktop_native(directory, block, revert):
+    path = directory / "settings" / "quickCss.css"
+    real = resolve_dotfile_link(path)
+    if real is None:
+        return False, f"{path} is an unsafe or broken link; left alone"
+    try:
+        info = os.lstat(real)
+        exists = True
+    except FileNotFoundError:
+        info = None
+        exists = False
+    except OSError:
+        return False, f"{path} could not be read; left alone"
+    if exists and not stat.S_ISREG(info.st_mode):
+        return False, f"{path} is not a file; left alone"
+    text = safe_read(real, VESKTOP_LIMIT) if exists else ""
+    if text is None:
+        return False, f"{path} could not be read, or is over 1 MiB; left alone"
+    rest, had = strip_vesktop_block(text)
+    if rest is None:
+        return False, "its QuickCSS has a broken Omarchroma block; fix or remove its marker lines"
+    if revert:
+        if had:
+            atomic_write(real, rest.encode())
+        return True, None
+    new = (VESKTOP_BEGIN + "\n" + block.strip("\n") + "\n" + VESKTOP_END + "\n\n"
+           + rest.lstrip("\n")).rstrip("\n") + "\n"
+    if new != text:
+        atomic_write(real, new.encode(), None if exists else 0o644)
+    # Vesktop's own file, read as every file of another program's is here.
+    raw = safe_read(directory / "settings" / "settings.json", VESKTOP_LIMIT)
+    try:
+        settings = json.loads(raw) if raw is not None else {}
+    except (ValueError, RecursionError):
+        settings = {}
+    if isinstance(settings, dict) and settings.get("useQuickCss") is False:
+        return True, "QuickCSS is switched off in Vesktop; switch it on to see the theme"
+    return True, None
+
+
 def sync_vesktop(state_dir, data_dir, revert=False):
     """Write -- or, with revert, take out -- Omarchroma's block in every
     Vesktop's QuickCSS. Returns (state, summary)."""
-    dirs = vesktop_dirs()
-    if not dirs:
+    targets = vesktop_targets()
+    if not targets:
         return ("not-installed", "") if not revert else ("reverted", "")
     block = None
     if not revert:
@@ -5354,39 +5484,15 @@ def sync_vesktop(state_dir, data_dir, revert=False):
         if block is None:
             return "failed", "its stylesheet was not generated"
     done, notes = [], []
-    for directory in dirs:
-        path = directory / "settings" / "quickCss.css"
-        real = Path(os.path.realpath(path))
-        exists = real.exists()
-        if exists and not real.is_file():
-            notes.append(f"{path} is not a file; left alone")
-            continue
-        text = safe_read(real, VESKTOP_LIMIT) if exists else ""
-        if text is None:
-            notes.append(f"{path} could not be read, or is over 1 MiB; left alone")
-            continue
-        rest, had = strip_vesktop_block(text)
-        if rest is None:
-            notes.append("its QuickCSS has a broken Omarchroma block; fix or remove its marker lines")
-            continue
-        if revert:
-            if had:
-                atomic_write(real, rest.encode())
+    for directory, anchor in targets:
+        if anchor is not None:
+            ok, note = _sync_vesktop_flatpak(directory, anchor, block, revert)
+        else:
+            ok, note = _sync_vesktop_native(directory, block, revert)
+        if ok:
             done.append(str(directory))
-            continue
-        new = (VESKTOP_BEGIN + "\n" + block.strip("\n") + "\n" + VESKTOP_END + "\n\n"
-               + rest.lstrip("\n")).rstrip("\n") + "\n"
-        if new != text:
-            atomic_write(real, new.encode(), None if exists else 0o644)
-        done.append(str(directory))
-        # Vesktop's own file, read as every file of another program's is here.
-        raw = safe_read(directory / "settings" / "settings.json", VESKTOP_LIMIT)
-        try:
-            settings = json.loads(raw) if raw is not None else {}
-        except ValueError:
-            settings = {}
-        if isinstance(settings, dict) and settings.get("useQuickCss") is False:
-            notes.append("QuickCSS is switched off in Vesktop; switch it on to see the theme")
+        if note:
+            notes.append(note)
     if revert:
         return "reverted", "; ".join(notes)
     if not done:
@@ -5443,7 +5549,7 @@ def preserve_file(source, into, name):
     where it is, for anything else -- a FIFO, a folder, a file too large to be
     a hook -- or if the copy could not be made."""
     source = Path(source)
-    if not re.fullmatch(r"[A-Za-z0-9._-]{1,128}", name):
+    if name in (".", "..") or not re.fullmatch(r"[A-Za-z0-9._-]{1,128}", name):
         return False
     try:
         info = os.lstat(source)
@@ -5457,8 +5563,33 @@ def preserve_file(source, into, name):
         except OSError:
             return False
     elif stat.S_ISREG(info.st_mode):
-        data = read_capped_bytes(source, PRESERVE_LIMIT)
-        if data is None:
+        try:
+            descriptor = open_dir(source.parent)
+        except OSError:
+            return False
+        try:
+            opened = os.open(source.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC,
+                             dir_fd=descriptor)
+        except OSError:
+            return False
+        finally:
+            os.close(descriptor)
+        try:
+            if not stat.S_ISREG(os.fstat(opened).st_mode):
+                return False
+            chunks, size = [], 0
+            while size <= PRESERVE_LIMIT:
+                chunk = os.read(opened, min(1 << 20, PRESERVE_LIMIT + 1 - size))
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                size += len(chunk)
+        except OSError:
+            return False
+        finally:
+            os.close(opened)
+        data = b"".join(chunks)
+        if len(data) > PRESERVE_LIMIT:
             return False
     else:
         return False
@@ -5579,10 +5710,18 @@ def main():
     write = sub.add_parser("write-file")
     write.add_argument("--path", required=True)
     write.add_argument("--mode", default=None)
+    write.add_argument("--follow-dotfile", action="store_true")
     # Several files in one start of this helper: on
     # standard input, path, mode and content for each, every field ended by
     # a NUL byte. Each goes through atomic_write exactly as write-file does.
     sub.add_parser("write-files")
+
+    read = sub.add_parser("read-file")
+    read.add_argument("--path", required=True)
+    read.add_argument("--limit", type=int, default=MAX_FOREIGN_FILE)
+    read_links = read.add_mutually_exclusive_group()
+    read_links.add_argument("--follow-dotfile", action="store_true")
+    read_links.add_argument("--no-follow", action="store_true")
 
     lock = sub.add_parser("prepare-lock")
     lock.add_argument("--path", required=True)
@@ -5591,9 +5730,9 @@ def main():
     browser_wait.add_argument("--action", default="sync", choices=("sync", "revert"))
     args = parser.parse_args()
 
-    # write-file and prepare-lock act on one named path; everything else
+    # write-file, read-file and prepare-lock act on one named path; everything else
     # works on the state and data trees and must be given both.
-    if args.command not in ("write-file", "write-files", "prepare-lock", "detect-browsers",
+    if args.command not in ("write-file", "write-files", "read-file", "prepare-lock", "detect-browsers",
                             "detect-thunderbird", "ensure-import", "remove-import") and (
             args.state_dir is None or args.data_dir is None):
         parser.error("--state-dir and --data-dir are required for " + args.command)
@@ -5712,11 +5851,48 @@ def main():
         # Masked to the permission bits: nothing this writes is ever meant to
         # be setuid, setgid or sticky, and accepting those made a theme helper
         # into a way of setting them.
-        atomic_write(Path(args.path), sys.stdin.buffer.read(),
+        target = resolve_dotfile_link(Path(args.path)) if args.follow_dotfile else Path(args.path)
+        if target is None:
+            raise SystemExit(f"write-file: refusing unsafe or broken symlink: {args.path}")
+        atomic_write(target, sys.stdin.buffer.read(),
                      (int(args.mode, 8) & 0o777) if args.mode else None)
     elif args.command == "write-files":
         for path, mode, content in write_files_request(sys.stdin.buffer.read(WRITE_FILES_LIMIT + 1)):
             atomic_write(path, content, mode)
+    elif args.command == "read-file":
+        limit = max(0, min(args.limit, WRITE_FILES_LIMIT))
+        target = resolve_dotfile_link(Path(args.path)) if args.follow_dotfile else Path(args.path)
+        if target is None:
+            sys.exit(1)
+        try:
+            descriptor = open_dir(target.parent)
+        except OSError:
+            sys.exit(1)
+        try:
+            opened = os.open(target.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC,
+                             dir_fd=descriptor)
+        except OSError:
+            sys.exit(1)
+        finally:
+            os.close(descriptor)
+        try:
+            if not stat.S_ISREG(os.fstat(opened).st_mode):
+                sys.exit(1)
+            chunks, size = [], 0
+            while size <= limit:
+                chunk = os.read(opened, min(1 << 20, limit + 1 - size))
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                size += len(chunk)
+        except OSError:
+            sys.exit(1)
+        finally:
+            os.close(opened)
+        data = b"".join(chunks)
+        if len(data) > limit:
+            sys.exit(1)
+        sys.stdout.buffer.write(data)
     elif args.command == "prepare-lock":
         prepare_lock(Path(args.path))
     elif args.command == "watch-browser-exit":

@@ -12,8 +12,10 @@ chk(){ [[ $2 == "$3" ]] && echo "  PASS $1" || echo "  FAIL $1: got [$2] want [$
 # Comments quote the old, unsafe constructs to explain why they went, so the
 # sweep must read code only. Shell and Python both comment with "#".
 code(){ sed -e 's/[[:space:]]*#.*//' "$@"; }
-ALL=(bin/hyprchroma bin/hyprchroma-setup lib/hyprchroma-state lib/hyprchroma-dark-reader
-     lib/hyprchroma-palette lib/sync-gtk-theme lib/sync-qt-kde-theme share/hooks/hyprchroma)
+ALL=(bin/hyprchroma bin/hyprchroma-setup bin/hyprchroma-uninstall
+     lib/hyprchroma-state lib/hyprchroma-dark-reader lib/hyprchroma-icons
+     lib/hyprchroma-palette lib/hyprchroma-filemanager
+     lib/sync-gtk-theme lib/sync-qt-kde-theme share/hooks/hyprchroma)
 sweep(){ code "${ALL[@]}" | grep -ohE "$1" | wc -l; }
 
 # Predictable temporaries, and writers that rolled their own. One documented
@@ -39,8 +41,10 @@ chk "no rename resolves its target by pathname" "$(sweep 'os\.replace\([^,]+, [^
 # shutil.copy* opens its destination by name too, following a symlink there:
 # the capture's backup was written that way while this looked only for open().
 chk "no truncating open of a fixed path"       "$(sweep 'open\([^)]*, *"w"\)|exec [0-9]+>[^&]|shutil\.(copy|move)')" "0"
+chk "no shell script resolves destinations with realpath -m" "$(sweep 'realpath -m')" "0"
+chk "no helper uses shutil.rmtree" "$(code lib/* | grep -ohE 'shutil\.rmtree' | wc -l)" "0"
 chk "the Python helpers create and delete only through a verified descriptor" \
-  "$(code lib/hyprchroma-state lib/hyprchroma-dark-reader lib/hyprchroma-palette |
+  "$(code lib/hyprchroma-state lib/hyprchroma-dark-reader lib/hyprchroma-icons lib/hyprchroma-palette |
      grep -E '(mkdir|unlink|rmdir)\(' | grep -v 'dir_fd' | grep -vc 'safe_unlink')" "0"
 
 # Command resolution.
@@ -56,11 +60,12 @@ chk "no executable location comes from the environment" \
 chk "no helper is run from the home directory" "$(sweep '\.local/bin')" "0"
 chk "every shell entry point pins PATH" \
   "$(grep -l 'PATH=$(\(hyprchroma\|omarchroma\)_trusted_path)' \
-      bin/hyprchroma bin/hyprchroma-setup lib/sync-gtk-theme lib/sync-qt-kde-theme \
-      share/hooks/hyprchroma 2>/dev/null | wc -l)" "5"
+      bin/hyprchroma bin/hyprchroma-setup bin/hyprchroma-uninstall \
+      lib/hyprchroma-filemanager lib/sync-gtk-theme lib/sync-qt-kde-theme \
+      share/hooks/hyprchroma 2>/dev/null | wc -l)" "7"
 chk "every python helper pins PATH" \
   "$(grep -l 'os.environ\["PATH"\] = trusted_path()' \
-      lib/hyprchroma-state lib/hyprchroma-dark-reader lib/hyprchroma-palette | wc -l)" "3"
+      lib/hyprchroma-state lib/hyprchroma-dark-reader lib/hyprchroma-icons lib/hyprchroma-palette | wc -l)" "4"
 
 # Privilege. The setup script is the only thing that may ask for any, and
 # only through pacman: -S for packages the user was shown and agreed to, and
@@ -111,8 +116,11 @@ chk "one implementation of atomic_write, shared verbatim" "$(python3 - <<'PY'
 import pathlib
 def core(n):
     s = pathlib.Path(n).read_text()
-    return s[s.index("# ------"):s.index("def prepare_lock")]
-a, b = core("lib/hyprchroma-state"), core("lib/hyprchroma-dark-reader")
-print("same" if a == b else "drifted")
+    end = s.index("def prepare_lock") if "def prepare_lock" in s else s.index("# ----------------------------------------------------------------- paths --")
+    return s[s.index("# ------"):end]
+a = core("lib/hyprchroma-state")
+b = core("lib/hyprchroma-dark-reader")
+c = core("lib/hyprchroma-icons")
+print("same" if a == b == c else "drifted")
 PY
 )" "same"

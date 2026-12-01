@@ -14,9 +14,9 @@ countcode(){ local pat=$1; shift; code "$@" | grep -ohE "$pat" | wc -l; }
 # HYPRCHROMA_LIB chose which executables ran; a line in ~/.config/environment.d
 # is read by systemd --user at login, so it was code execution on a variable.
 chk "no environment override for the helper directory" \
-  "$(countcode 'HYPRCHROMA_LIB:-|HYPRCHROMA_SHARE:-' bin/hyprchroma lib/sync-gtk-theme lib/sync-qt-kde-theme)" "0"
+  "$(countcode 'HYPRCHROMA_LIB:-|HYPRCHROMA_SHARE:-' bin/hyprchroma lib/hyprchroma-filemanager lib/sync-gtk-theme lib/sync-qt-kde-theme)" "0"
 chk "the layout is derived from the binary's own path" \
-  "$(countcode 'realpath -- "\$\{BASH_SOURCE\[0\]\}"' bin/hyprchroma lib/sync-gtk-theme lib/sync-qt-kde-theme)" "3"
+  "$(countcode 'realpath -- "\$\{BASH_SOURCE\[0\]\}"' bin/hyprchroma lib/hyprchroma-filemanager lib/sync-gtk-theme lib/sync-qt-kde-theme)" "4"
 
 STAGE=$(mktemp -d "$HOME/hardening-XXXXXX"); trap 'rm -rf "$STAGE"' EXIT
 make install DESTDIR="$STAGE/root" >/dev/null 2>&1
@@ -79,7 +79,9 @@ chk "the directory and PATH checks accept an unmapped owner" \
 chk "an empty PATH falls back to fixed identities" \
   "$(countcode 'if keep else ":".join\(PATH_CANDIDATES\)' lib/hyprchroma-state)" "1"
 chk "the shell check accepts it too" \
-  "$(countcode 'overflowuid' bin/hyprchroma lib/sync-gtk-theme lib/sync-qt-kde-theme share/hooks/hyprchroma)" "4"
+  "$(countcode 'overflowuid' bin/hyprchroma bin/hyprchroma-setup bin/hyprchroma-uninstall lib/hyprchroma-filemanager lib/sync-gtk-theme lib/sync-qt-kde-theme share/hooks/hyprchroma)" "7"
+chk "the uninstaller clears the sudo ticket on exit and signals" \
+  "$(grep -c '^  sudo -k 2>/dev/null$' bin/hyprchroma-uninstall),$(grep -c '^  trap finish EXIT$' bin/hyprchroma-uninstall),$(grep -cE "^  trap 'exit (129|130|143)' (HUP|INT|TERM)$" bin/hyprchroma-uninstall)" "1,1,3"
 
 # --- 6. the unit is hardened, and only in ways that were tested ------------
 unit=packaging/systemd/hyprchromad.service

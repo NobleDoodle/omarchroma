@@ -84,21 +84,29 @@ READ_LIMIT=$((1024 * 1024))
 fail() { printf 'hyprchroma file-manager: %s\n' "$*" >&2; exit "${2:-1}"; }
 no_session() { [[ ${HYPRCHROMA_FILEMANAGER_NO_SESSION:-0} == 1 ]]; }
 
-# The text of a regular file, or nothing: missing, not a regular file, or
-# larger than READ_LIMIT.
+# The text of a regular file, or nothing: missing, not a regular file,
+# symlink, or larger than READ_LIMIT.
 read_file() {
-  local path=$1
-  [[ -f $path && ! -p $path ]] || return 1
-  (( $(stat -Lc %s -- "$path" 2>/dev/null || echo $((READ_LIMIT + 1))) <= READ_LIMIT )) || return 1
-  cat -- "$path"
+  "$STATE_HELPER" read-file --path "$1" --limit "$READ_LIMIT" --no-follow 2>/dev/null
 }
 
-# Write stdin to path through the state helper, written through a dotfile
-# manager's link rather than replacing it.
+# Same as read_file, but allows validated dotfile-manager symlinks (existing
+# user-owned regular files inside $HOME).
+read_dotfile() {
+  "$STATE_HELPER" read-file --path "$1" --limit "$READ_LIMIT" --follow-dotfile 2>/dev/null
+}
+
+# Write stdin to path through the state helper, replacing any symlink there.
 write_file() {
-  local path=$1 mode=${2:-644} real
-  real=$(realpath -m -- "$path") || return 1
-  "$STATE_HELPER" write-file --path "$real" --mode "$mode"
+  local path=$1 mode=${2:-644}
+  "$STATE_HELPER" write-file --path "$path" --mode "$mode"
+}
+
+# Write stdin to a user-edited dotfile, following only a validated dotfile-
+# manager symlink (existing user-owned regular file inside $HOME).
+write_dotfile() {
+  local path=$1 mode=${2:-644}
+  "$STATE_HELPER" write-file --path "$path" --mode "$mode" --follow-dotfile
 }
 
 desktop_for() {
@@ -138,9 +146,9 @@ write_dbus_override() {
   esac
   # An override of the user's own that is neither ours nor filemanager-switch's
   # is kept beside it before it is replaced.
-  if existing=$(read_file "$DBUS_OVERRIDE" 2>/dev/null) &&
+  if existing=$(read_file "$DBUS_OVERRIDE") &&
      ! grep -qE '^# Managed by (filemanager-switch|Omarchroma)' <<<"$existing"; then
-    printf '%s\n' "$existing" | write_file "$DBUS_OVERRIDE.bak.omarchroma" || return 1
+    printf '%s\n' "$existing" | write_file "$DBUS_OVERRIDE.bak.omarchroma" 600 || return 1
   fi
   printf '# Managed by Omarchroma (filemanager-switch)\n[D-BUS Service]\nName=org.freedesktop.FileManager1\nExec=%s\n' \
     "$exec" | write_file "$DBUS_OVERRIDE" || return 1
@@ -159,7 +167,7 @@ set_portal() {
   local value text
   value=$(portal_value "$1")
   # Omarchy writes this file; without it the portal keeps its own defaults.
-  text=$(read_file "$PORTALS") || return 0
+  text=$(read_dotfile "$PORTALS") || return 0
   grep -qxF "org.freedesktop.impl.portal.FileChooser=$value" <<<"$text" && return 0
   if grep -q '^org.freedesktop.impl.portal.FileChooser=' <<<"$text"; then
     text=$(awk -v v="$value" '/^org\.freedesktop\.impl\.portal\.FileChooser=/ { print "org.freedesktop.impl.portal.FileChooser=" v; next } { print }' <<<"$text")
@@ -168,7 +176,7 @@ set_portal() {
   else
     text=$(printf '%s\n[preferred]\norg.freedesktop.impl.portal.FileChooser=%s' "$text" "$value")
   fi
-  printf '%s\n' "$text" | write_file "$PORTALS" || return 1
+  printf '%s\n' "$text" | write_dotfile "$PORTALS" || return 1
   no_session || systemctl --user try-restart xdg-desktop-portal.service >/dev/null 2>&1 || true
 }
 
@@ -177,7 +185,7 @@ set_portal() {
 # as it is, since it reads the same choice file.
 ensure_bindings() {
   local text
-  text=$(read_file "$BINDINGS") || return 0
+  text=$(read_dotfile "$BINDINGS") || return 0
   grep -qxF -- "$MARK_BEGIN" <<<"$text" && return 0
   printf '%s\n\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n' "$text" "$MARK_BEGIN" \
     '-- File manager keys follow the choice made in Omarchroma (Settings, f).' \
@@ -185,28 +193,27 @@ ensure_bindings() {
     'o.bind("SUPER + SHIFT + F", "File manager", "hyprchroma file-manager open")' \
     'hl.unbind("SUPER + ALT + SHIFT + F")' \
     'o.bind("SUPER + ALT + SHIFT + F", "File manager (cwd)", "hyprchroma file-manager open --cwd")' \
-    "$MARK_END" | write_file "$BINDINGS"
+    "$MARK_END" | write_dotfile "$BINDINGS"
 }
 
 # Uninstalling: take out our block, and only ours -- one that runs hyprchroma,
 # which is about to be gone. filemanager-switch's own block is left.
 forget_keys() {
   local text
-  text=$(read_file "$BINDINGS") || return 0
+  text=$(read_dotfile "$BINDINGS") || return 0
   grep -qxF -- "$MARK_BEGIN" <<<"$text" || return 0
   awk -v b="$MARK_BEGIN" -v e="$MARK_END" '
     $0 == b { inblock = 1; block = $0 "\n"; next }
     inblock { block = block $0 "\n"; if ($0 == e) { inblock = 0; if (block !~ /hyprchroma file-manager/) printf "%s", block; block = "" }; next }
     { print }
     END { if (inblock) printf "%s", block }' <<<"$text" | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}' |
-    write_file "$BINDINGS"
+    write_dotfile "$BINDINGS"
 }
 
 use() {
   local fm=${1:-} desktop
   desktop=$(desktop_for "$fm") || fail "unknown file manager '$fm' (folio or nautilus)" 2
   installed "$fm" || fail "$fm is not installed; Omarchroma's Settings can install it" 3
-  mkdir -p -- "$(dirname -- "$CHOICE")" "$(dirname -- "$DBUS_OVERRIDE")"
   printf '%s\n' "$fm" | write_file "$CHOICE" || fail "could not save the choice"
   write_dbus_override "$fm" || fail "could not point Show in folder at $fm"
   xdg-mime default "$desktop" inode/directory ||
@@ -227,7 +234,7 @@ open_fm() {
   case $(current) in
     nautilus)
       if [[ -n $dir ]]; then
-        exec setsid uwsm-app -- nautilus --new-window "$dir"
+        exec setsid uwsm-app -- nautilus --new-window -- "$dir"
       else
         exec setsid uwsm-app -- nautilus --new-window
       fi ;;
@@ -245,9 +252,9 @@ status() {
   else
     exec=$(read_file "$PACKAGED_SERVICE" 2>/dev/null | sed -n 's/^Exec=//p' | head -1) || exec=""
   fi
-  chooser=$(read_file "$PORTALS" 2>/dev/null | sed -n 's/^org\.freedesktop\.impl\.portal\.FileChooser=//p' | head -1) || chooser=""
+  chooser=$(read_dotfile "$PORTALS" | sed -n 's/^org\.freedesktop\.impl\.portal\.FileChooser=//p' | head -1) || chooser=""
   keys=omarchy
-  if text=$(read_file "$BINDINGS" 2>/dev/null) && grep -qxF -- "$MARK_BEGIN" <<<"$text"; then
+  if text=$(read_dotfile "$BINDINGS") && grep -qxF -- "$MARK_BEGIN" <<<"$text"; then
     keys=managed
   fi
   if [[ ${1:-} == --json ]]; then

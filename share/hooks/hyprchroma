@@ -85,8 +85,9 @@ hand_off() {
 # Icons is on and its theme exists, so nothing else is ever named.
 restore_icon_theme() {
   local settings=${XDG_STATE_HOME:-$HOME/.local/state}/hyprchroma/settings.json
-  [[ -f $settings && ! -L $settings ]] || return 0
-  [[ $(timeout 2 jq -r '.frameworks.icons // false' "$settings" 2>/dev/null) == true ]] || return 0
+  [[ -f $settings && ! -L $settings && -O $settings ]] || return 0
+  (( $(stat -c %s -- "$settings" 2>/dev/null || echo 65537) <= 65536 )) || return 0
+  [[ $(timeout 2 head -c 65537 -- "$settings" 2>/dev/null | timeout 2 jq -r '.frameworks.icons // false' 2>/dev/null) == true ]] || return 0
   [[ -f $HOME/.icons/Omarchroma-Icons/index.theme ]] || return 0
   [[ $(timeout 2 gsettings get org.gnome.desktop.interface icon-theme 2>/dev/null) == "'Omarchroma-Icons'" ]] && return 0
   timeout 2 gsettings set org.gnome.desktop.interface icon-theme Omarchroma-Icons 2>/dev/null || true

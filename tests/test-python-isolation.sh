@@ -53,5 +53,5 @@ code(){ sed -e 's/[[:space:]]*#.*//' "$@"; }
 chk "every helper's shebang isolates Python" \
   "$(head -qn1 "$REPO"/lib/hyprchroma-{state,icons,dark-reader,palette} "$REPO/packaging/check-package" | sort -u)" "#!/usr/bin/python3 -I"
 chk "every inline block does too" \
-  "$(code "$REPO/bin/hyprchroma" "$REPO/bin/hyprchroma-setup" "$REPO/bin/hyprchroma-uninstall" "$REPO"/lib/sync-* "$REPO/share/hooks/hyprchroma" |
+  "$(code "$REPO/bin/hyprchroma" "$REPO/bin/hyprchroma-setup" "$REPO/bin/hyprchroma-uninstall" "$REPO/lib/hyprchroma-filemanager" "$REPO"/lib/sync-* "$REPO/share/hooks/hyprchroma" |
      grep -E '(^|[^[:alnum:]_/-])python3?( |$)' | grep -v -- '/usr/bin/python3 -I' | grep -vc 'command -v python3')" "0"

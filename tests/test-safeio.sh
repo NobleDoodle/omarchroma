@@ -33,22 +33,26 @@ chk "lock is private" "$(stat -c%a "$D/planted.lock")" "600"
 
 # --- 2. destination identity ----------------------------------------------
 chk "no rename resolves its destination by bare pathname" \
-  "$(countcode 'os\.replace\([^,]+, [^,]+\)' lib/hyprchroma-state lib/hyprchroma-dark-reader)" "0"
+  "$(countcode 'os\.replace\([^,]+, [^,]+\)' lib/hyprchroma-state lib/hyprchroma-dark-reader lib/hyprchroma-icons)" "0"
 chk "every rename is relative to a descriptor" \
-  "$(count 'src_dir_fd=descriptor, dst_dir_fd=descriptor' lib/hyprchroma-state lib/hyprchroma-dark-reader)" "2"
+  "$(count 'src_dir_fd=descriptor, dst_dir_fd=descriptor' lib/hyprchroma-state lib/hyprchroma-dark-reader lib/hyprchroma-icons)" "4"
 chk "temporaries are created relative to a descriptor" \
-  "$(count 'O_EXCL \| os\.O_NOFOLLOW' lib/hyprchroma-state lib/hyprchroma-dark-reader)" "2"
+  "$(count 'O_EXCL \| os\.O_NOFOLLOW' lib/hyprchroma-state lib/hyprchroma-dark-reader lib/hyprchroma-icons)" "3"
 chk "directories are walked with O_NOFOLLOW" \
-  "$(count 'flags \| os\.O_NOFOLLOW' lib/hyprchroma-state lib/hyprchroma-dark-reader)" "4"
-chk "tempfile.mkstemp is gone from both helpers" \
-  "$(count 'mkstemp' lib/hyprchroma-state lib/hyprchroma-dark-reader)" "0"
+  "$(count 'flags \| os\.O_NOFOLLOW' lib/hyprchroma-state lib/hyprchroma-dark-reader lib/hyprchroma-icons)" "6"
+chk "tempfile.mkstemp is gone from all three helpers" \
+  "$(count 'mkstemp' lib/hyprchroma-state lib/hyprchroma-dark-reader lib/hyprchroma-icons)" "0"
 
-chk "the safe-io core is identical in both helpers" "$(python3 - <<'PY'
+chk "the safe-io core is identical in all three helpers" "$(python3 - <<'PY'
 import pathlib
 def core(n):
     s = pathlib.Path(n).read_text()
-    return s[s.index("# ------"):s.index("def prepare_lock")]
-print("same" if core("lib/hyprchroma-state") == core("lib/hyprchroma-dark-reader") else "drifted")
+    end = s.index("def prepare_lock") if "def prepare_lock" in s else s.index("# ----------------------------------------------------------------- paths --")
+    return s[s.index("# ------"):end]
+a = core("lib/hyprchroma-state")
+b = core("lib/hyprchroma-dark-reader")
+c = core("lib/hyprchroma-icons")
+print("same" if a == b == c else "drifted")
 PY
 )" "same"
 
@@ -79,13 +83,13 @@ PY
 # /usr/local/share/themes is a place GTK looks for a theme, not a place a
 # command is resolved from; the concern was PATH, so the check is scoped to it.
 chk "no /usr/local in any command-resolution path" \
-  "$(countcode '/usr/local/s?bin' bin/hyprchroma lib/hyprchroma-state lib/hyprchroma-dark-reader \
-       lib/sync-gtk-theme lib/sync-qt-kde-theme share/hooks/hyprchroma)" "0"
+  "$(countcode '/usr/local/s?bin' bin/hyprchroma bin/hyprchroma-uninstall lib/hyprchroma-state lib/hyprchroma-dark-reader lib/hyprchroma-icons \
+       lib/hyprchroma-filemanager lib/sync-gtk-theme lib/sync-qt-kde-theme share/hooks/hyprchroma)" "0"
 chk "shell entry points validate their PATH" \
-  "$(grep -l 'hyprchroma_trusted_path' bin/hyprchroma lib/sync-gtk-theme \
-       lib/sync-qt-kde-theme share/hooks/hyprchroma | wc -l)" "4"
+  "$(grep -l 'hyprchroma_trusted_path' bin/hyprchroma lib/hyprchroma-filemanager lib/sync-gtk-theme \
+       lib/sync-qt-kde-theme share/hooks/hyprchroma | wc -l)" "5"
 chk "python helpers validate their PATH" \
-  "$(count 'def trusted_path' lib/hyprchroma-state lib/hyprchroma-dark-reader)" "2"
+  "$(count 'def trusted_path' lib/hyprchroma-state lib/hyprchroma-dark-reader lib/hyprchroma-icons)" "3"
 chk "the validator demands root ownership" \
   "$(count 'owner == 0' bin/hyprchroma)" "1"
 chk "the validator rejects group- and world-writable" \

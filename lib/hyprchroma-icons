@@ -249,7 +249,6 @@ def safe_read(path, limit: int) -> str | None:
     return None if len(content) > limit else content
 
 
-
 # ----------------------------------------------------------------- paths --
 
 THEME_NAME = "Omarchroma-Icons"
@@ -453,12 +452,51 @@ def remove_entry(path: Path) -> None:
         os.close(descriptor)
 
 
+def _remove_tree_fd(dir_fd: int) -> None:
+    with os.scandir(dir_fd) as entries:
+        for entry in entries:
+            if entry.is_dir(follow_symlinks=False):
+                child_fd = os.open(entry.name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC,
+                                   dir_fd=dir_fd)
+                try:
+                    _remove_tree_fd(child_fd)
+                finally:
+                    os.close(child_fd)
+                os.rmdir(entry.name, dir_fd=dir_fd)
+            else:
+                os.unlink(entry.name, dir_fd=dir_fd)
+
+
 def remove_tree(path: Path) -> None:
-    """Delete a directory we made. A symlink in its place is unlinked, not followed."""
+    """Delete a directory we made, relative to verified descriptors. A symlink
+    in its place is unlinked, not followed."""
     if path.is_symlink():
         remove_entry(path)
-    elif path.is_dir():
-        shutil.rmtree(path)
+        return
+    try:
+        parent_fd = open_dir(path.parent)
+    except OSError:
+        return
+    try:
+        info = os.stat(path.name, dir_fd=parent_fd, follow_symlinks=False)
+    except FileNotFoundError:
+        os.close(parent_fd)
+        return
+    try:
+        if stat.S_ISDIR(info.st_mode):
+            child_fd = os.open(path.name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC,
+                               dir_fd=parent_fd)
+            try:
+                _remove_tree_fd(child_fd)
+            finally:
+                os.close(child_fd)
+            os.rmdir(path.name, dir_fd=parent_fd)
+        else:
+            os.unlink(path.name, dir_fd=parent_fd)
+    except FileNotFoundError:
+        pass
+    finally:
+        os.close(parent_fd)
 
 
 def make_dir(path: Path) -> None:
@@ -471,7 +509,7 @@ def read_json_file(path: Path, default):
         return default
     try:
         value = json.loads(text)
-    except ValueError:
+    except (ValueError, RecursionError):
         return default
     return value if isinstance(value, type(default)) else default
 
@@ -480,14 +518,22 @@ def write_json_file(path: Path, value) -> None:
     write_text(path, json.dumps(value, indent=2) + "\n", 0o644)
 
 
+def lock_dir() -> Path:
+    runtime = os.environ.get("XDG_RUNTIME_DIR", "")
+    if runtime.startswith("/"):
+        return Path(runtime) / "hyprchroma-icons"
+    return state_dir()
+
+
 class Lock:
-    """An flock on a private file in the state directory, created following no link."""
+    """An flock on a private file in XDG_RUNTIME_DIR (or the state directory as
+    fallback), created following no link."""
 
     def __init__(self, name: str, blocking: bool = True):
         self.name, self.blocking, self.handle = name, blocking, -1
 
     def __enter__(self):
-        descriptor = open_dir(state_dir(), create=True)
+        descriptor = open_dir(lock_dir(), create=True)
         try:
             # O_NONBLOCK: opening a FIFO planted in its place would otherwise
             # wait for a writer that never comes.
@@ -497,7 +543,7 @@ class Lock:
             os.close(descriptor)
         if not stat.S_ISREG(os.fstat(self.handle).st_mode):
             os.close(self.handle)
-            raise OSError(f"{self.name} in the state folder is not a regular file")
+            raise OSError(f"{self.name} in the lock folder is not a regular file")
         fcntl.flock(self.handle, fcntl.LOCK_EX | (0 if self.blocking else fcntl.LOCK_NB))
         return self
 
@@ -952,18 +998,86 @@ COPY_SECONDS = 120
 CACHE_SECONDS = 60
 
 
+_COPY_FILE_LIMIT = 32 << 20
+
+
+def _copy_tree_fd(src_fd: int, dst_fd: int) -> None:
+    with os.scandir(src_fd) as entries:
+        for entry in entries:
+            if entry.is_symlink():
+                target = os.readlink(entry.name, dir_fd=src_fd)
+                for _ in range(_TEMPORARY_ATTEMPTS):
+                    temporary = f".{entry.name}.{os.urandom(8).hex()}.tmp"
+                    try:
+                        os.symlink(target, temporary, dir_fd=dst_fd)
+                    except FileExistsError:
+                        continue
+                    try:
+                        os.replace(temporary, entry.name, src_dir_fd=dst_fd, dst_dir_fd=dst_fd)
+                    except BaseException:
+                        os.unlink(temporary, dir_fd=dst_fd)
+                        raise
+                    break
+            elif entry.is_dir(follow_symlinks=False):
+                try:
+                    os.mkdir(entry.name, 0o755, dir_fd=dst_fd)
+                except FileExistsError:
+                    pass
+                child_src = os.open(entry.name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC,
+                                    dir_fd=src_fd)
+                try:
+                    child_dst = os.open(entry.name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC,
+                                        dir_fd=dst_fd)
+                except BaseException:
+                    os.close(child_src)
+                    raise
+                try:
+                    _copy_tree_fd(child_src, child_dst)
+                finally:
+                    os.close(child_src)
+                    os.close(child_dst)
+            elif entry.is_file(follow_symlinks=False):
+                try:
+                    os.link(entry.name, entry.name, src_dir_fd=src_fd, dst_dir_fd=dst_fd)
+                    continue
+                except OSError:
+                    pass
+                opened = os.open(entry.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC,
+                                 dir_fd=src_fd)
+                try:
+                    info = os.fstat(opened)
+                    if not stat.S_ISREG(info.st_mode):
+                        continue
+                    chunks, remaining = [], _COPY_FILE_LIMIT + 1
+                    while remaining > 0:
+                        chunk = os.read(opened, min(remaining, 1 << 20))
+                        if not chunk:
+                            break
+                        chunks.append(chunk)
+                        remaining -= len(chunk)
+                finally:
+                    os.close(opened)
+                data = b"".join(chunks)
+                if len(data) <= _COPY_FILE_LIMIT:
+                    atomic_write_at(dst_fd, entry.name, data, stat.S_IMODE(info.st_mode) & 0o777)
+
+
 def _copy_theme(source: Path, destination: Path) -> None:
-    """Hard links where allowed (a user's own Reversal), a copy otherwise
-    (a system Reversal, which protected_hardlinks will not let us link)."""
+    """Copy an icon theme tree through verified directory descriptors,
+    hard-linking files where allowed and writing atomically otherwise."""
+    remove_tree(destination)
+    src_fd = open_dir(source)
     try:
-        linked = subprocess.run(["cp", "-al", "--", str(source), str(destination)],
-                                capture_output=True, timeout=COPY_SECONDS).returncode == 0
-    except subprocess.TimeoutExpired:
-        linked = False
-    if not linked:
-        remove_tree(destination)
-        subprocess.run(["cp", "-a", "--reflink=auto", "--", str(source), str(destination)],
-                       check=True, capture_output=True, timeout=COPY_SECONDS)
+        dst_fd = open_dir(destination, create=True)
+    except BaseException:
+        os.close(src_fd)
+        raise
+    try:
+        os.fchmod(dst_fd, 0o755)
+        _copy_tree_fd(src_fd, dst_fd)
+    finally:
+        os.close(src_fd)
+        os.close(dst_fd)
 
 
 def _update_icon_cache(directory: Path, *flags: str) -> None:
@@ -2068,18 +2182,56 @@ def qtengine_config() -> Path:
     return _xdg("XDG_CONFIG_HOME", ".config") / "qtengine" / "config.json"
 
 
-def _read_qtengine() -> tuple[Path, dict] | None:
-    """The real path of qtengine's config (a dotfile manager's link is written
-    through, as Omarchy does) and its contents, or None: missing, not JSON,
-    or not shaped as qtengine writes it."""
-    path = qtengine_config()
-    if not path.is_file():
+def resolve_dotfile_link(path: Path) -> Path | None:
+    """Resolve path for a native user dotfile.
+
+    A non-symlink is returned as-is. A symlink is followed only when it points
+    to an existing, user-owned regular file inside $HOME (and outside
+    ~/.var/app), so a dotfile manager's link works while dangling links,
+    Flatpak sandboxes, FIFOs and targets outside $HOME are refused."""
+    path = Path(path)
+    if not path.is_symlink():
+        return path
+    home_real = Path(os.path.realpath(str(Path.home())))
+    var_app = home_real / ".var" / "app"
+    try:
+        parent_real = Path(os.path.realpath(str(path.parent)))
+        if parent_real == var_app or parent_real.is_relative_to(var_app):
+            return None
+        real = Path(os.path.realpath(str(path)))
+    except OSError:
         return None
-    real = Path(os.path.realpath(path))
+    if real == home_real or not real.is_relative_to(home_real):
+        return None
+    if real == var_app or real.is_relative_to(var_app):
+        return None
+    try:
+        descriptor = open_dir(real.parent)
+    except OSError:
+        return None
+    try:
+        info = os.stat(real.name, dir_fd=descriptor, follow_symlinks=False)
+    except OSError:
+        return None
+    finally:
+        os.close(descriptor)
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid():
+        return None
+    return real
+
+
+def _read_qtengine() -> tuple[Path, dict] | None:
+    """The real path of qtengine's config (a validated dotfile link is
+    followed) and its contents, or None: missing, unsafe link, not JSON, or
+    not shaped as qtengine writes it."""
+    path = qtengine_config()
+    real = resolve_dotfile_link(path)
+    if real is None or not real.is_file():
+        return None
     text = safe_read(real, 1 << 20)
     try:
         data = json.loads(text) if text is not None else None
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
     if not isinstance(data, dict) or not isinstance(data.setdefault("theme", {}), dict):
         return None
@@ -2196,13 +2348,15 @@ def ini_set(text: str, group: str, key: str, value: str | None) -> str:
 
 
 def point_kde(manifest: dict) -> bool:
-    """Name this theme in kdeglobals on Omarchy 4.6, written through a dotfile
-    manager's link. What it named before, and whether there was a file at all,
-    is kept in manifest for revert, once. True when manifest changed."""
+    """Name this theme in kdeglobals on Omarchy 4.6, written through a validated
+    dotfile manager's link. What it named before, and whether there was a file
+    at all, is kept in manifest for revert, once. True when manifest changed."""
     if not omarchy_themes_qt():
         return False
     path = kdeglobals_path()
-    real = Path(os.path.realpath(path))
+    real = resolve_dotfile_link(path)
+    if real is None:
+        return False
     existed = real.is_file()
     if path.exists() and not existed:
         return False  # not a file: something else is there
@@ -2222,10 +2376,12 @@ def point_kde(manifest: dict) -> bool:
 
 def restore_kde(manifest: dict) -> None:
     """kdeglobals' icon theme back to what it was, if it still names this
-    theme; a file Icons made for it alone goes again."""
+    theme; a plain file Icons made for it alone goes again (a dotfile symlink
+    target is edited back, never unlinked)."""
     path = kdeglobals_path()
-    real = Path(os.path.realpath(path))
-    if not real.is_file():
+    was_link = path.is_symlink()
+    real = resolve_dotfile_link(path)
+    if real is None or not real.is_file():
         return
     text = safe_read(real, 1 << 20)
     if text is None or ini_value(text, "Icons", "Theme") != THEME_NAME:
@@ -2240,8 +2396,10 @@ def restore_kde(manifest: dict) -> None:
     if record.get("existed") is False and saved is None:
         text = ini_set(text, "Icons", "Theme", None)
         if text.strip() in ("", "[Icons]"):
-            remove_entry(real)
-            return
+            if not was_link:
+                remove_entry(real)
+                return
+            text = ""
     write_text(real, text)
 
 
@@ -2332,8 +2490,8 @@ def last_apply() -> dict:
     return read_json_file(state_dir() / "last-apply.json", {})
 
 
-def write_status(palette: dict | None = None, **extra) -> dict:
-    """What the panel shows. Rewritten after every recolor and around every apply."""
+def build_status(palette: dict | None = None, **extra) -> dict:
+    """What the panel shows, computed without writing status.json."""
     previous = read_json_file(state_dir() / "status.json", {})
     slug = current_theme_slug()
     current = settings()
@@ -2355,6 +2513,12 @@ def write_status(palette: dict | None = None, **extra) -> dict:
         "active": theme_dir().is_dir(),
     }
     status.update(extra)
+    return status
+
+
+def write_status(palette: dict | None = None, **extra) -> dict:
+    """What the panel shows. Rewritten after every recolor and around every apply."""
+    status = build_status(palette, **extra)
     write_json_file(state_dir() / "status.json", status)
     return status
 
@@ -2464,9 +2628,15 @@ def revert() -> None:
             directory = user_themes() / slug
             if valid_slug(slug) and directory.is_dir() and not directory.is_symlink():
                 try:
-                    directory.rmdir()
+                    parent_fd = open_dir(directory.parent)
+                except OSError:
+                    continue
+                try:
+                    os.rmdir(directory.name, dir_fd=parent_fd)
                 except OSError:
                     pass  # something else of the user's is in it now
+                finally:
+                    os.close(parent_fd)
         staged = omarchy_current() / "theme" / "icons.theme"
         if staged.parent.is_dir() and _read(staged).strip() == THEME_NAME:
             saved = _saved_pointer(backup / "staged-icons.theme")
@@ -2727,7 +2897,8 @@ def main() -> int:
     run.add_argument("--reuse-apps", action="store_true",
                      help="skip the app pass when nothing about apps changed (a theme change)")
     sub.add_parser("revert")
-    sub.add_parser("status")
+    status_cmd = sub.add_parser("status")
+    status_cmd.add_argument("--write", action="store_true")
     folders = sub.add_parser("folders")
     folders.add_argument("mode", nargs="?", default="")
     folders.add_argument("--save-only", action="store_true")
@@ -2738,7 +2909,8 @@ def main() -> int:
     args = parser.parse_args()
 
     if args.command == "status":
-        print(json.dumps(write_status()))
+        data = write_status() if args.write else build_status()
+        print(json.dumps(data))
         return 0
     if args.command == "folders":
         status = set_folders(args.mode or folder_mode(), not args.save_only)
@@ -2748,12 +2920,14 @@ def main() -> int:
         if not set_installed(args.icon_set):
             print(f"{SET_LABELS[args.icon_set]} is not installed", file=sys.stderr)
             return 3
-        save_setting("icon_set", args.icon_set)
-        write_status()
+        with Lock("folders.lock"):
+            save_setting("icon_set", args.icon_set)
+            write_status()
         return 0
     if args.command == "covers":
-        save_setting("covers", args.value == "on")
-        write_status()
+        with Lock("folders.lock"):
+            save_setting("covers", args.value == "on")
+            write_status()
         return 0
     if args.command == "revert":
         revert()

@@ -110,7 +110,7 @@ install_hooks() {
   [[ $("$HYPRCHROMA_LIB/hyprchroma-palette" --source 2>/dev/null) == omarchy ]] || return 0
   for hook in theme-set font-set; do
     local destination="$HOME/.config/omarchy/hooks/$hook.d/hyprchroma"
-    if [[ -f $destination && ! -L $destination ]] && cmp -s "$source" "$destination" 2>/dev/null; then
+    if [[ -f $destination && ! -L $destination ]] && timeout 5 cmp -s -- "$source" "$destination" 2>/dev/null; then
       continue  # already this release's
     fi
     # Something else is there. One of the hooks an earlier release installed
@@ -213,13 +213,30 @@ framework_apps() {
   if [[ $action == remove ]]; then
     /usr/bin/python3 -I - "$HYPRCHROMA_LIB/hyprchroma-state" "$SETTINGS_FILE" <<'PY'
 import sys; HELPER = sys.argv.pop(1)
-import json, subprocess
+import json, os, stat, subprocess
 from pathlib import Path
+def read_dict(p):
+    try:
+        fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except OSError:
+        return {}
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return {}
+        raw = os.read(fd, 4194305)
+    except OSError:
+        return {}
+    finally:
+        os.close(fd)
+    if len(raw) > 4194304:
+        return {}
+    try:
+        parsed = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError, RecursionError):
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
 path = Path(sys.argv[1])
-try:
-    data = json.loads(path.read_text())
-except (OSError, ValueError):
-    data = {}
+data = read_dict(path)
 removed = [entry for entry in data.get("removed", []) if isinstance(entry, str)]
 if "apps" not in removed:
     frameworks = data.get("frameworks") if isinstance(data.get("frameworks"), dict) else {}
@@ -236,13 +253,30 @@ PY
     "$HYPRCHROMA_SELF" --target=pear --set-enabled=false --quiet || true
     /usr/bin/python3 -I - "$HYPRCHROMA_LIB/hyprchroma-state" "$SETTINGS_FILE" <<'PY'
 import sys; HELPER = sys.argv.pop(1)
-import json, subprocess
+import json, os, stat, subprocess
 from pathlib import Path
+def read_dict(p):
+    try:
+        fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except OSError:
+        return {}
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return {}
+        raw = os.read(fd, 4194305)
+    except OSError:
+        return {}
+    finally:
+        os.close(fd)
+    if len(raw) > 4194304:
+        return {}
+    try:
+        parsed = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError, RecursionError):
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
 path = Path(sys.argv[1])
-try:
-    data = json.loads(path.read_text())
-except (OSError, ValueError):
-    data = {}
+data = read_dict(path)
 removed = [entry for entry in data.get("removed", []) if entry != "apps"]
 removed.append("apps")
 data["removed"] = sorted(removed)
@@ -252,13 +286,30 @@ PY
   else
     read -r saved_pear saved_thunderbird saved_vesktop < <(/usr/bin/python3 -I - "$HYPRCHROMA_LIB/hyprchroma-state" "$SETTINGS_FILE" <<'PY'
 import sys; HELPER = sys.argv.pop(1)
-import json, subprocess
+import json, os, stat, subprocess
 from pathlib import Path
+def read_dict(p):
+    try:
+        fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except OSError:
+        return {}
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return {}
+        raw = os.read(fd, 4194305)
+    except OSError:
+        return {}
+    finally:
+        os.close(fd)
+    if len(raw) > 4194304:
+        return {}
+    try:
+        parsed = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError, RecursionError):
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
 path = Path(sys.argv[1])
-try:
-    data = json.loads(path.read_text())
-except (OSError, ValueError):
-    data = {}
+data = read_dict(path)
 data["removed"] = sorted(entry for entry in data.get("removed", []) if entry != "apps")
 saved = data.pop("appsSaved", None)
 if not isinstance(saved, dict):
@@ -363,12 +414,29 @@ case "${1:-}" in
     case "$action" in
       list)
         /usr/bin/python3 -I - "$SETTINGS_FILE" <<'PY'
-import json, sys
+import json, os, stat, sys
 from pathlib import Path
-try:
-    data = json.loads(Path(sys.argv[1]).read_text())
-except (OSError, ValueError):
-    data = {}
+def read_dict(p):
+    try:
+        fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except OSError:
+        return {}
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return {}
+        raw = os.read(fd, 4194305)
+    except OSError:
+        return {}
+    finally:
+        os.close(fd)
+    if len(raw) > 4194304:
+        return {}
+    try:
+        parsed = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError, RecursionError):
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
+data = read_dict(Path(sys.argv[1]))
 for entry in data.get("removed", []):
     print(entry)
 PY
@@ -389,14 +457,32 @@ PY
         fi
         /usr/bin/python3 -I - "$HYPRCHROMA_LIB/hyprchroma-state" "$SETTINGS_FILE" "$key" "$action" <<'PY'
 import sys; HELPER = sys.argv.pop(1)  # this installation's own helper, handed over by the shell
-import json, os, subprocess, sys
+import json, os, stat, subprocess, sys
 from pathlib import Path
 
+def read_dict(p):
+    try:
+        fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except OSError:
+        return {}
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return {}
+        raw = os.read(fd, 4194305)
+    except OSError:
+        return {}
+    finally:
+        os.close(fd)
+    if len(raw) > 4194304:
+        return {}
+    try:
+        parsed = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError, RecursionError):
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
+
 path, key, action = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
-try:
-    data = json.loads(path.read_text())
-except (OSError, ValueError):
-    data = {}
+data = read_dict(path)
 removed = [entry for entry in data.get("removed", []) if entry != key]
 if action == "remove":
     removed.append(key)
@@ -530,7 +616,7 @@ PY
     esac
     ;;
   --version|version)
-    echo "hyprchroma 4.2.0"
+    echo "hyprchroma 4.2.1"
     exit 0
     ;;
 esac
@@ -763,13 +849,18 @@ omarchy_themes_qt() {
 # locked it off, and not yet put back: the color scheme and KDE icon theme
 # only it writes, with settings not already recording it off.
 qt_kde_left_applied() {
-  local data=${XDG_DATA_HOME:-$HOME/.local/share}
-  [[ $(jq -r '.frameworks.qtKde | if . == false then "off" else "on" end' "$SETTINGS_FILE" 2>/dev/null || echo on) == on ]] &&
+  local data=${XDG_DATA_HOME:-$HOME/.local/share} setting=on
+  if [[ -f $SETTINGS_FILE && ! -L $SETTINGS_FILE ]] &&
+     (( $(stat -c %s -- "$SETTINGS_FILE" 2>/dev/null || echo 65537) <= 65536 )); then
+    setting=$(timeout 2 head -c 65537 -- "$SETTINGS_FILE" 2>/dev/null |
+      timeout 2 jq -r '.frameworks.qtKde | if . == false then "off" else "on" end' 2>/dev/null || echo on)
+  fi
+  [[ $setting == on ]] &&
     [[ -e $data/color-schemes/Hyprchroma.colors || -e $data/icons/Omarchroma/index.theme ]]
 }
 
 target_enabled() {
-  local key default=true
+  local key default=true val
   key=$(target_key "$1") || return 1
   # Flatpak is opt-in: it widens what every sandboxed app may read, which is
   # not something an install, an upgrade or a different toggle may do on the
@@ -787,17 +878,26 @@ target_enabled() {
   # null, so a framework switched off read back as enabled and every sync
   # re-applied the theme the toggle had just reverted. Only a missing key means
   # the default; a recorded value means that value.
-  [[ $(jq -r --arg key "$key" --argjson default "$default" \
-        '.frameworks[$key] | if . == null then $default else . end' \
-        "$SETTINGS_FILE" 2>/dev/null || echo "$default") == "true" ]]
+  val=$default
+  if [[ -f $SETTINGS_FILE && ! -L $SETTINGS_FILE ]] &&
+     (( $(stat -c %s -- "$SETTINGS_FILE" 2>/dev/null || echo 65537) <= 65536 )); then
+    val=$(timeout 2 head -c 65537 -- "$SETTINGS_FILE" 2>/dev/null |
+      timeout 2 jq -r --arg key "$key" --argjson default "$default" \
+        '.frameworks[$key] | if . == null then $default else . end' 2>/dev/null || echo "$default")
+  fi
+  [[ $val == "true" ]]
 }
 
 # Off unless recorded otherwise, the same way Flatpak and Additional browsers
 # default off: restarting an application on its own, with nothing asked, is
 # not something an install or an upgrade may turn on for the user.
 restart_mode() {
-  local mode
-  mode=$(jq -r '.restartMode // "off"' "$SETTINGS_FILE" 2>/dev/null) || mode="off"
+  local mode=off
+  if [[ -f $SETTINGS_FILE && ! -L $SETTINGS_FILE ]] &&
+     (( $(stat -c %s -- "$SETTINGS_FILE" 2>/dev/null || echo 65537) <= 65536 )); then
+    mode=$(timeout 2 head -c 65537 -- "$SETTINGS_FILE" 2>/dev/null |
+      timeout 2 jq -r '.restartMode // "off"' 2>/dev/null) || mode="off"
+  fi
   case "$mode" in
     # "force" restarted without asking; removed as too risky (unsaved work
     # can be lost), and a setting left from it now means the confirmation.
@@ -818,9 +918,32 @@ if [[ -n $set_enabled ]]; then
 import sys; HELPER = sys.argv.pop(1)  # this installation's own helper, handed over by the shell
 import json
 import os
+import stat
 import subprocess
 import sys
 from pathlib import Path
+
+
+def read_dict(p):
+    try:
+        fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except OSError:
+        return {}
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return {}
+        raw = os.read(fd, 4194305)
+    except OSError:
+        return {}
+    finally:
+        os.close(fd)
+    if len(raw) > 4194304:
+        return {}
+    try:
+        parsed = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError, RecursionError):
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
 
 
 def atomic_write(path, data):
@@ -841,8 +964,10 @@ def atomic_write(path, data):
 path = Path(sys.argv[1])
 key = sys.argv[2]
 enabled = sys.argv[3] == "true"
-settings = json.loads(path.read_text()) if path.exists() else {}
+settings = read_dict(path)
 frameworks = settings.setdefault("frameworks", {})
+if not isinstance(frameworks, dict):
+    frameworks = settings["frameworks"] = {}
 for name in ("gtk", "darkReader", "pear"):
     frameworks.setdefault(name, True)
 # Off by default where Omarchy themes Qt itself: see omarchy_themes_qt.
@@ -865,11 +990,34 @@ if [[ -n $restart_mode ]]; then
   /usr/bin/python3 -I - "$HYPRCHROMA_LIB/hyprchroma-state" "$SETTINGS_FILE" "$restart_mode" <<'PY'
 import sys; HELPER = sys.argv.pop(1)  # this installation's own helper, handed over by the shell
 import json
+import os
+import stat
 import subprocess
 from pathlib import Path
 
+def read_dict(p):
+    try:
+        fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except OSError:
+        return {}
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return {}
+        raw = os.read(fd, 4194305)
+    except OSError:
+        return {}
+    finally:
+        os.close(fd)
+    if len(raw) > 4194304:
+        return {}
+    try:
+        parsed = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError, RecursionError):
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
+
 path, mode = Path(sys.argv[1]), sys.argv[2]
-settings = json.loads(path.read_text()) if path.exists() else {}
+settings = read_dict(path)
 settings["restartMode"] = mode
 subprocess.run(
     [HELPER, "write-file", "--path", str(path)],
@@ -1071,21 +1219,22 @@ fingerprint=$(
     "$yellow" "$bright_yellow" "$blue" "$magenta" \
     "$dark_reader_signature" "$pear_installed" "$vesktop_present" \
     "$(omarchy font current 2>/dev/null || true)" \
-    "$(jq -c '.frameworks // {}' "$SETTINGS_FILE" 2>/dev/null || echo '{}')" |
+    "$(if [[ -f $SETTINGS_FILE && ! -L $SETTINGS_FILE ]] && (( $(stat -c %s -- "$SETTINGS_FILE" 2>/dev/null || echo 65537) <= 65536 )); then timeout 2 head -c 65537 -- "$SETTINGS_FILE" 2>/dev/null | timeout 2 jq -c '.frameworks // {}' 2>/dev/null || echo '{}'; else echo '{}'; fi)" |
     sha256sum | cut -d' ' -f1
 )
 
 previous_fingerprint="" dark_reader_state="" qt_kde_state="" browsers_previous="" thunderbird_previous=""
 icons_apps_previous=""
-if [[ -f "$STATUS_FILE" ]]; then
+if [[ -f $STATUS_FILE && ! -L $STATUS_FILE ]] &&
+   (( $(stat -c %s -- "$STATUS_FILE" 2>/dev/null || echo 4194305) <= 4194304 )); then
   # One read of the status, not one per field. Joined on the unit separator,
   # not a tab: a tab is whitespace to read, which runs empty fields together
   # and shifts every later value into the wrong variable. Each value is
   # stripped of the separator first, so none can spill into the next.
   IFS=$'\x1f' read -r previous_fingerprint dark_reader_state qt_kde_state browsers_previous thunderbird_previous icons_apps_previous < <(
-    jq -r '[.fingerprint, .darkReader, .qtKde, .browsers, .thunderbird, .iconsApps]
-           | map(. // "" | tostring | gsub("\u001f"; " ")) | join("\u001f")' \
-      "$STATUS_FILE" 2>/dev/null) || true
+    timeout 2 head -c 4194305 -- "$STATUS_FILE" 2>/dev/null |
+    timeout 2 jq -r '[.fingerprint, .darkReader, .qtKde, .browsers, .thunderbird, .iconsApps]
+           | map(. // "" | tostring | gsub("\u001f"; " ")) | join("\u001f")' 2>/dev/null) || true
 fi
 
 # Both before the unchanged-state short-circuit, and in one run of the helper
@@ -1122,11 +1271,19 @@ fi
 # window event for as long as the browser stayed open. Both checks are jq, so a
 # quiet window event starts nothing new; a capture outlives only an unfinished
 # revert, so one found while switched off is exactly that.
+manifest_has_key() {
+  local manifest=$STATE_DIR/original/manifest.json
+  [[ -f $manifest && ! -L $manifest ]] || return 1
+  (( $(stat -c %s -- "$manifest" 2>/dev/null || echo 4194305) <= 4194304 )) || return 1
+  timeout 2 head -c 4194305 -- "$manifest" 2>/dev/null |
+    timeout 2 jq -e --arg key "$1" 'has($key)' >/dev/null 2>&1
+}
+
 browsers_resume=0
 if [[ $target == "all" ]]; then
   if target_enabled browsers; then
     if (( ! force )) && [[ ${browsers_previous:-} == "pending" ]]; then browsers_resume=1; fi
-  elif jq -e 'has("browsers")' "$STATE_DIR/original/manifest.json" >/dev/null 2>&1; then
+  elif manifest_has_key browsers; then
     browsers_resume=1
   fi
 fi
@@ -1142,7 +1299,7 @@ thunderbird_resume=0
 if [[ $target == "all" ]]; then
   if target_enabled thunderbird; then
     if (( ! force )) && [[ ${thunderbird_previous:-} == "pending" ]]; then thunderbird_resume=1; fi
-  elif jq -e 'has("thunderbird")' "$STATE_DIR/original/manifest.json" >/dev/null 2>&1; then
+  elif manifest_has_key thunderbird; then
     thunderbird_resume=1
   fi
 fi
@@ -1161,8 +1318,12 @@ if [[ $target == "all" || $target == "icons" ]] && target_enabled icons; then
   if (( ! force )) && [[ $target == "all" && -n $icons_apps_previous &&
         $icons_apps_signature != "$icons_apps_previous" && $fingerprint == "$previous_fingerprint" ]]; then
     timeout -k 5 "$ICONS_SECONDS" "$HYPRCHROMA_LIB/hyprchroma-icons" apply >/dev/null 2>&1 || true
-    jq --arg signature "$icons_apps_signature" '.iconsApps = $signature' "$STATUS_FILE" 2>/dev/null |
-      "$HYPRCHROMA_LIB/hyprchroma-state" write-file --path "$STATUS_FILE" --mode 644 || true
+    if [[ -f $STATUS_FILE && ! -L $STATUS_FILE ]] &&
+       (( $(stat -c %s -- "$STATUS_FILE" 2>/dev/null || echo 4194305) <= 4194304 )); then
+      timeout 2 head -c 4194305 -- "$STATUS_FILE" 2>/dev/null |
+        timeout 2 jq --arg signature "$icons_apps_signature" '.iconsApps = $signature' 2>/dev/null |
+        "$HYPRCHROMA_LIB/hyprchroma-state" write-file --path "$STATUS_FILE" --mode 644 || true
+    fi
   fi
 fi
 
@@ -1368,9 +1529,32 @@ lane_pear() {
 import sys; HELPER = sys.argv.pop(1)  # this installation's own helper, handed over by the shell
 import json
 import os
+import stat
 import subprocess
 import sys
 from pathlib import Path
+
+
+def read_dict(p):
+    try:
+        fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except OSError:
+        return {}
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return {}
+        raw = os.read(fd, 4194305)
+    except OSError:
+        return {}
+    finally:
+        os.close(fd)
+    if len(raw) > 4194304:
+        return {}
+    try:
+        parsed = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError, RecursionError):
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
 
 
 def atomic_write(path, data):
@@ -1390,8 +1574,13 @@ def atomic_write(path, data):
 
 path = Path(sys.argv[1])
 theme = sys.argv[2]
-config = json.loads(path.read_text()) if path.exists() else {}
-themes = config.setdefault("options", {}).setdefault("themes", [])
+config = read_dict(path)
+options = config.setdefault("options", {})
+if not isinstance(options, dict):
+    options = config["options"] = {}
+themes = options.setdefault("themes", [])
+if not isinstance(themes, list):
+    themes = options["themes"] = []
 themes[:] = [
     item for item in themes
     if Path(item).name != "hyprchroma.css"
@@ -1689,10 +1878,33 @@ target_enabled qt-kde || qt_kde_status=disabled
 import sys; HELPER = sys.argv.pop(1)  # this installation's own helper, handed over by the shell
 import json
 import os
+import stat
 import subprocess
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
+
+
+def read_dict(p):
+    try:
+        fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except OSError:
+        return {}
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return {}
+        raw = os.read(fd, 4194305)
+    except OSError:
+        return {}
+    finally:
+        os.close(fd)
+    if len(raw) > 4194304:
+        return {}
+    try:
+        parsed = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError, RecursionError):
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
 
 
 def atomic_write(path, data):
@@ -1711,7 +1923,7 @@ def atomic_write(path, data):
     )
 
 path = Path(sys.argv[1])
-state = json.loads(path.read_text()) if path.exists() else {}
+state = read_dict(path)
 state.update({
     "theme": sys.argv[2],
     "fingerprint": sys.argv[3],

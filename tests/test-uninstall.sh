@@ -149,6 +149,38 @@ chk "a theme of your own goes back to Yaru" "$(cat "$T/mine/icons.theme"),$([[ -
 chk "an overlay made for a stock theme is removed, so the stock setting applies" \
   "$([[ -n $stock_slug && ! -e $T/$stock_slug ]] && echo gone)" "gone"
 chk "the current theme's setting is staged again" "$(cat "$H/.local/state/omarchy/current/theme/icons.theme")" "Yaru"
-chk "and the generated icon theme is gone" \
+chk "the generated icon theme is gone" \
   "$([[ -e $H/.icons/Omarchroma-Icons || -L $H/.local/share/icons/Omarchroma-Icons ]] && echo left || echo gone)" "gone"
 chk "it says so" "$(grep -c 'they use Yaru now' <<<"$out")" "1"
+
+# --- untrusted inputs in icons_fallback and bindings.lua ----------------------
+stage; rm -f "$work/calls"
+mkdir -p "$H/.local/state/omarchy/current/theme" "$H/.config/hypr"
+printf 'VICTIM_THEME\n' > "$H/icons.theme"
+printf 'Omarchroma-Icons\n' > "$H/.local/state/omarchy/current/theme/icons.theme"
+printf '../../..\n' > "$H/.local/state/omarchy/current/theme.name"
+out=$(run '\n\n\n\n\n')
+chk "theme.name traversal does not read outside themes dir and falls back to Yaru" \
+  "$(cat "$H/.local/state/omarchy/current/theme/icons.theme")" "Yaru"
+
+stage; rm -f "$work/calls"
+mkdir -p "$H/.local/state/omarchy/current/theme"
+victim_staged=$H/victim-staged; printf 'Omarchroma-Icons\n' > "$victim_staged"
+ln -s "$victim_staged" "$H/.local/state/omarchy/current/theme/icons.theme"
+out=$(run '\n\n\n\n\n')
+chk "a symlinked staged icons.theme is not overwritten through redirection" \
+  "$(cat "$victim_staged")" "Omarchroma-Icons"
+
+mkdir -p "$H/.config/hypr"
+mkfifo "$H/.config/hypr/bindings.lua"
+sed -e 's|^  package_version=""|  package_version="4.2.0"|' \
+    -e 's|^  sudo "\$@"|  true|' \
+    "$work/repo/bin/hyprchroma-uninstall" > "$work/repo/bin/hyprchroma-uninstall-pkg"
+chmod +x "$work/repo/bin/hyprchroma-uninstall-pkg"
+rc=0
+( unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_CACHE_HOME DBUS_SESSION_BUS_ADDRESS
+  export HOME=$H XDG_RUNTIME_DIR=$work/run
+  rm -f "$work/calls"
+  printf '3\nn\ny\n\n\n' | timeout 10 "$work/repo/bin/hyprchroma-uninstall-pkg" >/dev/null 2>&1 ) || rc=$?
+chk "a FIFO at bindings.lua never hangs uninstall and skips forget-keys" \
+  "$rc,$([[ -f $work/calls ]] && { grep -c 'forget-keys' "$work/calls" || true; } || echo 0)" "0,0"

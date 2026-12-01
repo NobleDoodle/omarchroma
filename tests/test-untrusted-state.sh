@@ -129,7 +129,7 @@ if worker.is_alive():
     os.close(os.open(bin_dir / "omarchy-restart-planted", os.O_WRONLY | os.O_NONBLOCK))
 
 # The overflow uid: trusted only where the namespace leaves it unmapped.
-for name in ("hyprchroma-state", "hyprchroma-dark-reader", "hyprchroma-palette"):
+for name in ("hyprchroma-state", "hyprchroma-dark-reader", "hyprchroma-icons", "hyprchroma-palette"):
     module = load(name)
     def with_map(text, module=module):
         real = module.pathlib_read
@@ -153,7 +153,7 @@ for name in ("hyprchroma-state", "hyprchroma-dark-reader", "hyprchroma-palette")
     module.pathlib_read = real
 
 # The directory walk, where it matters: a directory the nobody account owns.
-for name in ("hyprchroma-state", "hyprchroma-dark-reader"):
+for name in ("hyprchroma-state", "hyprchroma-dark-reader", "hyprchroma-icons"):
     module = load(name)
     nobody_dir = os.stat_result((0o040755, 1, 1, 2, 65534, 65534, 0, 0, 0, 0))
     module.os = types.SimpleNamespace(fstat=lambda descriptor: nobody_dir, geteuid=os.geteuid)
@@ -167,7 +167,41 @@ for name in ("hyprchroma-state", "hyprchroma-dark-reader"):
     chk(f"{name}: in the host namespace a directory owned by nobody is refused", walks(), False)
     module._OVERFLOW_UID = 65534
     chk(f"{name}: under systemd's sandboxing the same owner is the unmapped stand-in", walks(), True)
+
+# FIFOs and nesting bombs in read_json, palette, and preserve_file.
+import subprocess as _sub
+fifo_json = ROOT / "fifo.json"; os.mkfifo(fifo_json)
+res = {}
+w = threading.Thread(target=lambda: res.update(v=st.read_json(fifo_json)), daemon=True)
+w.start(); w.join(3)
+chk("read_json returns {} on a FIFO without blocking", (w.is_alive(), res.get("v")), (False, {}))
+bomb = ROOT / "bomb.json"; bomb.write_text('{"a":' * 200000 + '1' + '}' * 200000)
+chk("read_json returns {} on a nesting bomb", st.read_json(bomb), {})
+chk("preserve_file rejects '..' as destination name", st.preserve_file(bomb, ROOT, ".."), False)
+
+pal_home = ROOT / "palhome"; (pal_home / ".config/hyprchroma").mkdir(parents=True)
+os.mkfifo(pal_home / ".config/hyprchroma/palette.toml")
+pal_run = _sub.run([f"{REPO}/lib/hyprchroma-palette", "--all"],
+                   env={"HOME": str(pal_home), "PATH": "/usr/bin"},
+                   capture_output=True, text=True, timeout=5)
+chk("hyprchroma-palette rejects a FIFO palette.toml without blocking", pal_run.returncode != 0, True)
 E
+
+# Oversized settings.json (>64 KiB) is skipped before jq in restore_icon_theme.
+hk_home=$ROOT/hkhome; mkdir -p "$hk_home/.local/state/hyprchroma" "$hk_home/.icons/Omarchroma-Icons" "$ROOT/hkbin"
+touch "$hk_home/.icons/Omarchroma-Icons/index.theme"
+python3 -I - "$hk_home/.local/state/hyprchroma/settings.json" <<'PY'
+import pathlib, sys
+pathlib.Path(sys.argv[1]).write_text('{"frameworks":{"icons":true},"pad":"' + ('x' * 70000) + '"}')
+PY
+printf '#!/usr/bin/env bash\ntouch "%s/jq-ran"\necho true\n' "$ROOT" > "$ROOT/hkbin/jq"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$ROOT/hkbin/gsettings"
+chmod +x "$ROOT/hkbin"/*
+( export HOME=$hk_home PATH=$ROOT/hkbin:/usr/bin
+  unset XDG_STATE_HOME
+  eval "$(sed -n '/^restore_icon_theme() {/,/^}/p' "$REPO/share/hooks/hyprchroma")"
+  restore_icon_theme )
+chk "restore_icon_theme skips oversized settings.json before invoking jq" "$([[ -e $ROOT/jq-ran ]] && echo ran || echo skipped)" "skipped"
 
 # -- the same rule in every shell entry point ------------------------------------
 cd -- "$REPO" || exit 1
@@ -175,7 +209,7 @@ mapped_map=$ROOT/uid_map_full
 printf '         0          0 4294967295\n' > "$mapped_map"
 private_ok=0
 unshare --user --map-current-user true 2>/dev/null && private_ok=1
-for f in bin/hyprchroma bin/hyprchroma-setup lib/sync-gtk-theme lib/sync-qt-kde-theme share/hooks/hyprchroma; do
+for f in bin/hyprchroma bin/hyprchroma-setup bin/hyprchroma-uninstall lib/hyprchroma-filemanager lib/sync-gtk-theme lib/sync-qt-kde-theme share/hooks/hyprchroma; do
   fn=$(grep -oE '^[a-z_]+_trusted_path\(\)' "$f" | tr -d '()')
   # The fallback is swapped for a marker, so passing the owner check cannot be
   # confused with falling back to the fixed PATH.

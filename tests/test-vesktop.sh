@@ -78,11 +78,53 @@ chk "a dotfile manager's link is written through, and stays a link" \
   "$([[ -L $Q ]] && echo link || echo file),$(head -1 "$HOME/dotfiles/quickCss.css"),$(tail -1 "$HOME/dotfiles/quickCss.css")" "link,$BEGIN,.mine{}"
 "$H" --target=vesktop --set-enabled=false --quiet >/dev/null 2>&1
 
-# --- the Flatpak's configuration too ------------------------------------------
+# --- unsafe symlinks are refused on native Vesktop -----------------------------
+outside=$HOME/../vesktop-outside.css
+printf 'OUTSIDE\n' > "$outside"
+rm -f "$Q"; ln -s "$outside" "$Q"
+"$H" --target=vesktop --set-enabled=true --quiet >/dev/null 2>&1 || true
+chk "a native symlink outside HOME is refused, leaving the target untouched" \
+  "$(cat "$outside"),$([[ -L $Q ]] && echo link)" "OUTSIDE,link"
+rm -f "$outside" "$Q"
+ln -s "$HOME/does-not-exist.css" "$Q"
+"$H" --target=vesktop --set-enabled=true --quiet >/dev/null 2>&1 || true
+chk "a dangling native symlink creates nothing at its target" \
+  "$([[ -e $HOME/does-not-exist.css ]] && echo created || echo none)" "none"
+rm -f "$Q"
+
+# --- the Flatpak's configuration too, confined to its sandbox ------------------
 F=$HOME/.var/app/dev.vencord.Vesktop/config/vesktop/settings
 mkdir -p "$F"
 "$H" --target=vesktop --set-enabled=true --quiet >/dev/null 2>&1
 chk "the Flatpak's QuickCSS is themed alongside, made if it is not there yet" "$(head -1 "$F/quickCss.css")" "$BEGIN"
+
+# Symlinked quickCss.css, dangling symlink, linked settings dir, and JSON bomb
+# inside the Flatpak sandbox are all refused without writing outside.
+rm -rf "$HOME/.config/vesktop"
+fvictim=$HOME/flatpak-victim.css; printf 'PRIVATE\n' > "$fvictim"
+rm -f "$F/quickCss.css"; ln -s "$fvictim" "$F/quickCss.css"
+"$H" --target=vesktop --force --quiet >/dev/null 2>&1 || true
+chk "a Flatpak symlinked quickCss.css is refused, leaving the host file untouched" \
+  "$(cat "$fvictim"),$(jq -r '.vesktop' "$HOME/.local/state/hyprchroma/status.json")" "PRIVATE,failed"
+rm -f "$F/quickCss.css"; ln -s "$HOME/flatpak-dangling.css" "$F/quickCss.css"
+"$H" --target=vesktop --force --quiet >/dev/null 2>&1 || true
+chk "a dangling Flatpak symlink creates nothing outside the sandbox" \
+  "$([[ -e $HOME/flatpak-dangling.css ]] && echo created || echo none)" "none"
+rm -f "$F/quickCss.css"
+python3 -I - "$F/settings.json" <<'PY'
+import pathlib, sys
+pathlib.Path(sys.argv[1]).write_text('{"a":' * 200000 + '1' + '}' * 200000)
+PY
+"$H" --target=vesktop --force --quiet >/dev/null 2>&1
+chk "a nesting bomb in Flatpak settings.json does not crash sync" \
+  "$(jq -r '.vesktop' "$HOME/.local/state/hyprchroma/status.json")" "synchronized"
+rm -rf "$F"; mkdir -p "$HOME/outside-vesktop"
+ln -s "$HOME/outside-vesktop" "$F"
+"$H" --target=vesktop --force --quiet >/dev/null 2>&1 || true
+chk "a Flatpak settings directory linked out of the sandbox is refused" \
+  "$([[ -e $HOME/outside-vesktop/quickCss.css ]] && echo escaped || echo confined),$(jq -r '.vesktop' "$HOME/.local/state/hyprchroma/status.json")" "confined,failed"
+rm -f "$F"; mkdir -p "$F"
+"$H" --target=vesktop --force --quiet >/dev/null 2>&1
 
 # --- a full revert, as uninstalling does ---------------------------------------
 "$H" restore --captured >/dev/null 2>&1

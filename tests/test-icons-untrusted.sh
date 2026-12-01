@@ -103,11 +103,18 @@ name_file = current / "theme.name"; name_file.unlink(); os.mkfifo(name_file)
 run = cli("apply")
 chk("...nor does one as Omarchy's theme.name", run is not None and run.returncode, 0)
 name_file.unlink(); name_file.write_text("tokyo-night\n")
-lock = state / "apply.lock"; lock.unlink(missing_ok=True); os.mkfifo(lock)
+lock = ic.lock_dir() / "apply.lock"; lock.parent.mkdir(parents=True, exist_ok=True)
+lock.unlink(missing_ok=True); os.mkfifo(lock)
 run = cli("apply", seconds=10)
 chk("a FIFO as its own lock fails the apply at once rather than waiting",
     (run is not None, run is not None and run.returncode != 0), (True, True))
 lock.unlink()
+chk("locks live in XDG_RUNTIME_DIR when set, falling back to state_dir when unset",
+    str(ic.lock_dir()).startswith(os.environ["XDG_RUNTIME_DIR"]), True)
+saved_rt = os.environ.pop("XDG_RUNTIME_DIR", None)
+chk("...fallback to state_dir when XDG_RUNTIME_DIR is unset", ic.lock_dir() == state, True)
+if saved_rt is not None:
+    os.environ["XDG_RUNTIME_DIR"] = saved_rt
 chk("read_regular takes a regular file only, and nothing over its cap",
     (ic.read_regular(H / ".local/state/omarchy/current/theme.name", 64), ic.read_regular(root / "run", 64),
      ic.read_regular(name_file, 4)), (b"tokyo-night\n", None, None))
@@ -219,5 +226,62 @@ chk("names a store file may take: the usual characters, at most 200", (
     bool(ic._ICON_NAME.fullmatch("steam_icon_730")), bool(ic._ICON_NAME.fullmatch("org.gnome.Nautilus")),
     bool(ic._ICON_NAME.fullmatch("x" * 201)), bool(ic._ICON_NAME.fullmatch("../x")), bool(ic._ICON_NAME.fullmatch(".hidden"))),
     (True, True, False, False, False))
+
+# --- kdeglobals, qtengine, read-only status, and descriptor copy/remove -----------
+om46 = root / "omarchy/bin"; om46.mkdir(parents=True, exist_ok=True)
+(om46 / "omarchy-theme-set-qt").write_text("#!/bin/sh\n")
+kconf = H / ".config/kdeglobals"; kconf.parent.mkdir(parents=True, exist_ok=True)
+dangling_k = H / "dangling-kdeglobals"
+kconf.symlink_to(dangling_k)
+m = {}
+chk("a dangling kdeglobals symlink is refused and creates nothing",
+    (ic.point_kde(m), dangling_k.exists()), (False, False))
+kconf.unlink()
+outside_k = root / "elsewhere/kdeglobals"; outside_k.write_text("[General]\n")
+kconf.symlink_to(outside_k)
+chk("a kdeglobals symlink outside HOME is refused",
+    (ic.point_kde(m), outside_k.read_text()), (False, "[General]\n"))
+kconf.unlink()
+dot_k = H / "dotfiles-kdeglobals"; dot_k.write_text("[General]\nName=Mine\n")
+kconf.symlink_to(dot_k)
+m2 = {}
+chk("a valid dotfile kdeglobals symlink works on point_kde",
+    (ic.point_kde(m2), "Theme=Omarchroma-Icons" in dot_k.read_text()), (True, True))
+m2["kdeglobals"]["existed"] = False
+m2["kdeglobals"]["theme"] = None
+ic.restore_kde(m2)
+chk("...and restore_kde never unlinks a dotfile symlink target",
+    (dot_k.exists(), kconf.is_symlink(), "Omarchroma-Icons" in dot_k.read_text()), (True, True, False))
+kconf.unlink(); dot_k.unlink()
+
+qconf = H / ".config/qtengine/config.json"; qconf.parent.mkdir(parents=True, exist_ok=True)
+qconf.write_text('{"a":' * 200000 + '1' + '}' * 200000)
+chk("a nesting bomb in qtengine/config.json does not crash point_qt", ic._read_qtengine(), None)
+qconf.unlink()
+
+status_file = state / "status.json"; status_file.unlink(missing_ok=True)
+res_ro = cli("status")
+chk("status is read-only by default (does not write status.json)",
+    (res_ro is not None and res_ro.returncode, status_file.exists()), (0, False))
+res_rw = cli("status", "--write")
+chk("status --write writes status.json",
+    (res_rw is not None and res_rw.returncode, status_file.exists()), (0, True))
+
+# _copy_theme and remove_tree via descriptors: preserves relative symlinks and never follows out
+src_tree = root / "copy-src"; (src_tree / "places/scalable").mkdir(parents=True)
+(src_tree / "index.theme").write_text("[Icon Theme]\nName=Reversal-green\n")
+(src_tree / "places/scalable/folder.svg").write_text("<svg/>")
+(src_tree / "places/scalable/alias.svg").symlink_to("folder.svg")
+dst_tree = H / ".local/share/icons/Reversal-sage"
+ic._copy_theme(src_tree, dst_tree)
+chk("_copy_theme copies dirs, files, and relative symlinks without cp",
+    ((dst_tree / "index.theme").is_file(), os.readlink(dst_tree / "places/scalable/alias.svg")),
+    (True, "folder.svg"))
+outside_victim = root / "elsewhere/keep-dir"; outside_victim.mkdir(parents=True)
+(outside_victim / "precious.txt").write_text("KEEP\n")
+(dst_tree / "escape").symlink_to(outside_victim)
+ic.remove_tree(dst_tree)
+chk("remove_tree deletes the tree without following a planted symlink outside",
+    (dst_tree.exists(), (outside_victim / "precious.txt").read_text()), (False, "KEEP\n"))
 shutil.rmtree(root)
 E

@@ -94,6 +94,52 @@ chk "a file manager that is not installed is refused, and says where to install 
 rc=0; FM use thunar >/dev/null 2>&1 || rc=$?
 chk "anything but Folio and Nautilus is refused" "$rc" "2"
 
+# --- symlink confinement: service/choice/backup replace links; dotfiles validate -
+mkdir -p "$ROOT/fmstub/bin" "$ROOT/fmstub/lib"
+cp "$REPO/lib/hyprchroma-state" "$ROOT/fmstub/lib/"
+sed -e 's|\[\[ -x /usr/bin/nautilus \]\]|true|' \
+    -e 's|\[\[ -x /usr/bin/folio \]\]|true|' \
+    "$REPO/lib/hyprchroma-filemanager" > "$ROOT/fmstub/lib/hyprchroma-filemanager"
+chmod +x "$ROOT/fmstub/lib/hyprchroma-filemanager"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$ROOT/fmstub/bin/xdg-mime"
+printf '#!/usr/bin/env bash\n[[ $1 == query && $2 == default ]] && echo org.gnome.Nautilus.desktop\nexit 0\n' > "$ROOT/fmstub/bin/xdg-mime"
+chmod +x "$ROOT/fmstub/bin/xdg-mime"
+FM_SAFE(){ env -i PATH="$ROOT/fmstub/bin:/usr/bin" HOME="$H" XDG_RUNTIME_DIR="$ROOT/run" HYPRCHROMA_FILEMANAGER_NO_SESSION=1 \
+             "$ROOT/fmstub/lib/hyprchroma-filemanager" "$@"; }
+
+mkdir -p "$(dirname -- "$OVERRIDE")" "$(dirname -- "$C/filemanager-switch/choice")" "$C/hypr" "$C/xdg-desktop-portal"
+secret=$H/secret-token; printf 'SECRET\n' > "$secret"; chmod 600 "$secret"
+ln -sf "$secret" "$OVERRIDE"
+FM_SAFE use nautilus >/dev/null 2>&1
+chk "a symlinked D-Bus override is replaced, never copied into .bak or overwritten" \
+  "$([[ -L $OVERRIDE ]] && echo link || echo file),$([[ -e $OVERRIDE.bak.omarchroma ]] && echo leaked || echo none),$(cat "$secret")" \
+  "file,none,SECRET"
+
+victim=$H/victim-bak; printf 'KEEP\n' > "$victim"
+printf '[D-BUS Service]\nName=org.freedesktop.FileManager1\nExec=/opt/mine\n' > "$OVERRIDE"
+ln -sf "$victim" "$OVERRIDE.bak.omarchroma"
+FM_SAFE use nautilus >/dev/null 2>&1
+chk "a symlinked .bak.omarchroma is replaced with mode 600, leaving target untouched" \
+  "$([[ -L $OVERRIDE.bak.omarchroma ]] && echo link || echo file),$(stat -c %a "$OVERRIDE.bak.omarchroma"),$(cat "$victim")" \
+  "file,600,KEEP"
+
+choice_victim=$H/victim-choice; printf 'OLD\n' > "$choice_victim"
+ln -sf "$choice_victim" "$C/filemanager-switch/choice"
+FM_SAFE use nautilus >/dev/null 2>&1
+chk "a symlinked choice file is replaced, leaving target untouched" \
+  "$([[ -L $C/filemanager-switch/choice ]] && echo link || echo file),$(cat "$choice_victim")" "file,OLD"
+
+outside_fm=$ROOT/outside-bindings.lua; printf 'OUT\n' > "$outside_fm"
+ln -sf "$outside_fm" "$BINDINGS"
+FM_SAFE use nautilus >/dev/null 2>&1
+chk "a bindings.lua symlink pointing outside HOME is refused" \
+  "$(cat "$outside_fm"),$([[ -L $BINDINGS ]] && echo link)" "OUT,link"
+ln -sf "$H/dangling-bindings.lua" "$BINDINGS"
+FM_SAFE use nautilus >/dev/null 2>&1
+chk "a dangling bindings.lua symlink creates nothing" \
+  "$([[ -e $H/dangling-bindings.lua ]] && echo created || echo none)" "none"
+rm -f "$BINDINGS"
+
 # --- wiring --------------------------------------------------------------------
 chk "the helper is packaged and syntax-checked with the rest" \
   "$(grep -c 'install -Dm755 lib/hyprchroma-filemanager' "$REPO/Makefile"),$(grep -c 'lib/hyprchroma-filemanager share/hooks' "$REPO/Makefile")" "1,1"

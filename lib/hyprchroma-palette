@@ -107,12 +107,30 @@ def read_palette(path: Path) -> dict:
     """Parse key = "value" lines. The colors.toml shape, deliberately: it is
     what Omarchy themes already use, so one can be copied here unchanged."""
     try:
-        with open(path, "r", encoding="utf-8") as handle:
-            text = handle.read(MAX_PALETTE + 1)
-    except (OSError, UnicodeDecodeError) as error:
+        opened = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)
+    except OSError as error:
         raise SystemExit(f"hyprchroma-palette: cannot read {path}: {error}")
-    if len(text) > MAX_PALETTE:
+    try:
+        if not stat.S_ISREG(os.fstat(opened).st_mode):
+            raise SystemExit(f"hyprchroma-palette: cannot read {path}: not a regular file")
+        chunks, size = [], 0
+        while size <= MAX_PALETTE:
+            chunk = os.read(opened, min(1 << 20, MAX_PALETTE + 1 - size))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            size += len(chunk)
+    except OSError as error:
+        raise SystemExit(f"hyprchroma-palette: cannot read {path}: {error}")
+    finally:
+        os.close(opened)
+    raw = b"".join(chunks)
+    if len(raw) > MAX_PALETTE:
         raise SystemExit(f"hyprchroma-palette: {path} is implausibly large")
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise SystemExit(f"hyprchroma-palette: cannot read {path}: {error}")
     values = {}
     for line in text.splitlines():
         raw = line.strip()
