@@ -117,6 +117,11 @@ desktop_for() {
   esac
 }
 
+omarchy_themes_qt() {
+  [[ -e /usr/share/omarchy/bin/omarchy-theme-set-qt ]] ||
+    [[ ${OMARCHY_PATH:-} == /* && -e $OMARCHY_PATH/bin/omarchy-theme-set-qt ]]
+}
+
 installed() {
   case $1 in
     folio) [[ -x /usr/bin/folio ]] ;;
@@ -131,11 +136,16 @@ current() {
   case $choice in
     folio|nautilus) printf '%s' "$choice"; return ;;
   esac
-  if [[ $(xdg-mime query default inode/directory 2>/dev/null) == org.gnome.Nautilus.desktop ]]; then
-    printf 'nautilus'
-  else
-    printf 'folio'
-  fi
+  case $(xdg-mime query default inode/directory 2>/dev/null) in
+    org.gnome.Nautilus.desktop) printf 'nautilus' ;;
+    folio.desktop) printf 'folio' ;;
+    *)
+      if omarchy_themes_qt || installed folio || ! installed nautilus; then
+        printf 'folio'
+      else
+        printf 'nautilus'
+      fi ;;
+  esac
 }
 
 write_dbus_override() {
@@ -213,6 +223,9 @@ forget_keys() {
 use() {
   local fm=${1:-} desktop
   desktop=$(desktop_for "$fm") || fail "unknown file manager '$fm' (folio or nautilus)" 2
+  if [[ $fm == folio ]] && ! installed folio && ! omarchy_themes_qt; then
+    fail "folio is not available in Omarchy 4.5 and below" 3
+  fi
   installed "$fm" || fail "$fm is not installed; Omarchroma's Settings can install it" 3
   printf '%s\n' "$fm" | write_file "$CHOICE" || fail "could not save the choice"
   write_dbus_override "$fm" || fail "could not point Show in folder at $fm"
@@ -269,7 +282,13 @@ status() {
     return
   fi
   echo "choice:          $fm"
-  echo "folio:           $(installed folio && echo installed || echo 'not installed')"
+  if installed folio; then
+    echo "folio:           installed"
+  elif ! omarchy_themes_qt; then
+    echo "folio:           not available (Omarchy 4.5 and below)"
+  else
+    echo "folio:           not installed"
+  fi
   echo "nautilus:        $(installed nautilus && echo installed || echo 'not installed')"
   echo "folders open in: ${folders:-unknown}"
   echo "Show in folder:  ${exec:-unknown}"

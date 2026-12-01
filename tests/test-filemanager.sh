@@ -147,5 +147,37 @@ chk "setup installs one from the panel, in a terminal, taking over only the shar
   "$(grep -c '^if \[\[ ${1:-} == --file-manager \]\]; then$' "$REPO/bin/hyprchroma-setup"),$(grep -c 'run_sudo pacman -S --needed --overwrite "$FILEMANAGER_SERVICE" "$fm"' "$REPO/bin/hyprchroma-setup")" "1,1"
 chk "the panel shows it in Settings, on f, and offers the install for one not installed" \
   "$(grep -c 'text: "File manager  (f)"' "$REPO/Panel.qml"),$(grep -c 'if (key === "f") { root.toggleFileManager(); return }' "$REPO/Panel.qml"),$(grep -c 'root.setupScript, "--file-manager", name ]' "$REPO/Panel.qml")" "1,1,1"
+chk "the panel grays out and disables Folio on Omarchy 4.5 and below" \
+  "$(grep -c 'readonly property bool folioAvailable: root.omarchyThemesQt || root.fileManagerInstalled("folio")' "$REPO/Panel.qml"),$(grep -c '!root.folioAvailable ? "Folio (not available)"' "$REPO/Panel.qml"),$(grep -c 'enabled: root.folioAvailable' "$REPO/Panel.qml"),$(grep -c 'opacity: root.folioAvailable ? 1 : 0.45' "$REPO/Panel.qml"),$(grep -c 'if (name === "folio" && !root.folioAvailable) return' "$REPO/Panel.qml"),$(grep -c 'if (!root.folioAvailable) {' "$REPO/Panel.qml")" "1,1,1,1,1,1"
 chk "uninstalling the package takes Omarchroma's keys out first, so Super+Shift+F never runs a missing command" \
   "$(awk '/hyprchroma file-manager forget-keys/{f=NR} /run_sudo pacman -R hyprchroma/{p=NR} END{print (f && p && f < p) ? "first" : "after"}' "$REPO/bin/hyprchroma-uninstall")" "first"
+
+# --- Omarchy 4.5 and below (no omarchy-theme-set-qt, no Folio) ----------------
+OM45_H=$ROOT/om45/home
+mkdir -p "$OM45_H/.config" "$ROOT/om45/lib" "$ROOT/om45/setup/bin"
+cp "$REPO/lib/hyprchroma-state" "$ROOT/om45/lib/"
+sed -e 's|/usr/share/omarchy/bin/omarchy-theme-set-qt|/nonexistent/omarchy-theme-set-qt|g' \
+    -e 's|\[\[ -x /usr/bin/folio \]\]|[[ -x /nonexistent/folio ]]|g' \
+    -e 's|\[\[ -x /usr/bin/nautilus \]\]|true|g' \
+    "$REPO/lib/hyprchroma-filemanager" > "$ROOT/om45/lib/hyprchroma-filemanager"
+chmod +x "$ROOT/om45/lib/hyprchroma-filemanager"
+FM45(){ env -i PATH=/usr/bin HOME="$OM45_H" HYPRCHROMA_FILEMANAGER_NO_SESSION=1 \
+        "$ROOT/om45/lib/hyprchroma-filemanager" "$@"; }
+
+om45_json=$(FM45 status --json)
+chk "on Omarchy 4.5 and below without Folio, status defaults to Nautilus and marks Folio not installed" \
+  "$(jq -r '[.choice, .installed.folio] | map(tostring) | join(",")' <<<"$om45_json")" "nautilus,false"
+om45_status=$(FM45 status)
+chk "...and text status labels Folio as not available in Omarchy 4.5 and below" \
+  "$(grep -c 'not available (Omarchy 4.5 and below)' <<<"$om45_status")" "1"
+rc=0; om45_use=$(FM45 use folio 2>&1) || rc=$?
+chk "...and choosing Folio is refused without touching config" \
+  "$rc,$(grep -c 'not available in Omarchy 4.5 and below' <<<"$om45_use"),$([[ -e $OM45_H/.config/filemanager-switch ]] && echo written || echo untouched)" "3,1,untouched"
+
+sed -e 's|/usr/share/omarchy/bin/omarchy-theme-set-qt|/nonexistent/omarchy-theme-set-qt|g' \
+    -e 's|\[\[ ! -x /usr/bin/folio \]\]|true|g' \
+    "$REPO/bin/hyprchroma-setup" > "$ROOT/om45/setup/bin/hyprchroma-setup"
+chmod +x "$ROOT/om45/setup/bin/hyprchroma-setup"
+rc=0; om45_setup=$(env -i PATH=/usr/bin HOME="$OM45_H" "$ROOT/om45/setup/bin/hyprchroma-setup" --file-manager folio </dev/null 2>&1) || rc=$?
+chk "setup --file-manager folio refuses on Omarchy 4.5 and below" \
+  "$rc,$(grep -c 'Folio is not available in Omarchy 4.5 and below.' <<<"$om45_setup")" "1,1"

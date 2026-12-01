@@ -534,6 +534,14 @@ if [[ ${1:-} == --file-manager ]]; then
     folio|nautilus) fm=$2 ;;
     *) say "Usage: hyprchroma-setup --file-manager folio|nautilus"; exit 2 ;;
   esac
+  if [[ $fm == folio ]] && ! omarchy_themes_qt && [[ ! -x /usr/bin/folio ]]; then
+    note "Folio is not available in Omarchy 4.5 and below."
+    say ""
+    if [[ -t 0 ]]; then
+      read -r -p "Press return to close this window. " || true
+    fi
+    exit 1
+  fi
   if offer_file_manager "$fm"; then
     note "$(fm_label "$fm") is installed."
     hyprchroma file-manager use "$fm" ||

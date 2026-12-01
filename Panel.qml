@@ -367,12 +367,14 @@ Panel {
   property var fileManager: ({})
   property string fileManagerError: ""
   readonly property string fileManagerChoice: fileManager.choice === "nautilus" ? "nautilus" : "folio"
+  readonly property bool folioAvailable: root.omarchyThemesQt || root.fileManagerInstalled("folio")
   function fileManagerInstalled(name) {
     var installed = root.fileManager.installed || {}
     return installed[name] === true
   }
   function setFileManager(name) {
     if (fileManagerProcess.running || fileManagerInstallProcess.running) return
+    if (name === "folio" && !root.folioAvailable) return
     if (root.fileManager.installed !== undefined && !root.fileManagerInstalled(name)) {
       fileManagerInstallProcess.command = [ "omarchy", "launch", "floating", "terminal", "with", "presentation",
         root.setupScript, "--file-manager", name ]
@@ -386,15 +388,23 @@ Panel {
     fileManagerProcess.running = true
   }
   function toggleFileManager() {
+    if (!root.folioAvailable) {
+      if (root.fileManagerChoice !== "nautilus" || root.fileManager.inStep !== true)
+        root.setFileManager("nautilus")
+      return
+    }
     root.setFileManager(root.fileManagerChoice === "folio" ? "nautilus" : "folio")
   }
   function fileManagerSummary() {
     var status = root.fileManager
     if (status.choice === undefined) return ""
-    if (status.inStep !== true)
-      return "Not everything opens it yet: choose it again to point the rest at it"
-    return "Folders, Show in folder, open and save dialogs"
-      + (status.keys === "managed" ? " and Super+Shift+F" : "") + " use it"
+    var summary = status.inStep !== true
+      ? "Not everything opens it yet: choose it again to point the rest at it"
+      : "Folders, Show in folder, open and save dialogs"
+        + (status.keys === "managed" ? " and Super+Shift+F" : "") + " use it"
+    if (!root.folioAvailable)
+      return "Folio is not available in Omarchy 4.5 and below.\n" + summary
+    return summary
   }
 
   Process {
@@ -1772,20 +1782,40 @@ Panel {
             topPadding: Style.space(8)
           }
 
-          ButtonGroup {
+          Row {
             visible: root.fileManager.choice !== undefined
             width: settings.width
-            value: root.fileManagerChoice
-            foreground: root.bar ? root.bar.foreground : Commons.Color.popups.text
-            fontFamily: root.bar ? root.bar.fontFamily : Style.font.family
-            focusable: false
-            options: [
-              { value: "folio", label: "Folio" + (root.fileManagerInstalled("folio") ? "" : " (not installed)"),
-                tooltip: root.fileManagerInstalled("folio") ? "Omarchy's own file manager" : "Not installed: choose it to install it" },
-              { value: "nautilus", label: "Nautilus" + (root.fileManagerInstalled("nautilus") ? "" : " (not installed)"),
-                tooltip: root.fileManagerInstalled("nautilus") ? "GNOME Files" : "Not installed: choose it to install it" }
-            ]
-            onChanged: function(value) { root.setFileManager(value) }
+            spacing: Style.spacing.md
+
+            Button {
+              text: !root.folioAvailable ? "Folio (not available)"
+                : "Folio" + (root.fileManagerInstalled("folio") ? "" : " (not installed)")
+              tooltipText: !root.folioAvailable ? "Not available in Omarchy 4.5 and below"
+                : (root.fileManagerInstalled("folio") ? "Omarchy's own file manager" : "Not installed: choose it to install it")
+              selected: root.folioAvailable && root.fileManagerChoice === "folio"
+              enabled: root.folioAvailable
+              opacity: root.folioAvailable ? 1 : 0.45
+              bordered: true
+              focusable: false
+              background: Commons.Color.background
+              foreground: root.folioAvailable
+                ? (root.bar ? root.bar.foreground : Commons.Color.popups.text)
+                : Commons.Color.muted
+              fontFamily: root.bar ? root.bar.fontFamily : Style.font.family
+              onClicked: root.setFileManager("folio")
+            }
+
+            Button {
+              text: "Nautilus" + (root.fileManagerInstalled("nautilus") ? "" : " (not installed)")
+              tooltipText: root.fileManagerInstalled("nautilus") ? "GNOME Files" : "Not installed: choose it to install it"
+              selected: root.fileManagerChoice === "nautilus"
+              bordered: true
+              focusable: false
+              background: Commons.Color.background
+              foreground: root.bar ? root.bar.foreground : Commons.Color.popups.text
+              fontFamily: root.bar ? root.bar.fontFamily : Style.font.family
+              onClicked: root.setFileManager("nautilus")
+            }
           }
 
           Text {
